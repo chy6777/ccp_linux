@@ -1,0 +1,1714 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CCP v2 协议设计与数据流图解 · ccp_linux（GTK 客户端）</title>
+<style>
+:root{
+  --bg:#f5f7fa; --panel:#fff; --panel2:#fbfcfe; --ink:#161b22; --muted:#57606a;
+  --line:#d9e0e8; --line2:#eaeff5;
+  --req:#2563eb; --resp:#059669; --push:#9333ea; --db:#c2620a; --err:#dc2626; --local:#64748b;
+  --mono:ui-monospace,Consolas,"Courier New",monospace;
+  --sans:-apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+}
+html[data-theme=dark]{
+  --bg:#0f141a; --panel:#161d26; --panel2:#1b2430; --ink:#e6edf3; --muted:#93a1b1;
+  --line:#2a3543; --line2:#222c38;
+  --req:#5b9dff; --resp:#34d399; --push:#c084fc; --db:#f0a35e; --err:#f87171; --local:#94a3b8;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.6}
+code,.mono{font-family:var(--mono);font-size:.92em}
+.top{position:sticky;top:0;z-index:40;display:flex;gap:16px;align-items:center;
+  padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top b{font-size:16px;letter-spacing:.3px}
+.top .sub{color:var(--muted);font-size:12.5px}
+.top .sp{flex:1}
+.top button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);
+  border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12.5px}
+.top button:hover{border-color:var(--req);color:var(--req)}
+.shell{display:grid;grid-template-columns:246px minmax(0,1fr);gap:0;align-items:start}
+nav{position:sticky;top:47px;height:calc(100vh - 47px);overflow:auto;padding:14px 10px 40px;
+  border-right:1px solid var(--line);background:var(--panel)}
+nav h4{margin:14px 8px 6px;font-size:11px;letter-spacing:1.4px;color:var(--muted);text-transform:uppercase}
+nav a{display:block;padding:6px 10px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:13.2px}
+nav a:hover{background:var(--panel2)}
+nav a.on{background:var(--req);color:#fff}
+nav a small{display:block;color:var(--muted);font-size:11px}
+nav a.on small{color:#dbe6ff}
+main{padding:20px 24px 80px;max-width:1500px}
+h2{margin:0 0 4px;font-size:21px}
+h3{margin:26px 0 8px;font-size:16px;border-left:3px solid var(--req);padding-left:9px}
+h4{margin:18px 0 6px;font-size:14px}
+p.lead{color:var(--muted);margin:0 0 14px;max-width:100ch}
+.tabs{display:flex;gap:6px;margin:16px 0 14px;flex-wrap:wrap}
+.tabs button{border:1px solid var(--line);background:var(--panel);color:var(--muted);
+  padding:6px 13px;border-radius:20px;cursor:pointer;font-size:13px}
+.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line2);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:12px;background:var(--panel2);position:sticky;top:0}
+tr:hover td{background:var(--panel2)}
+.hex{font-family:var(--mono);color:var(--req);white-space:nowrap}
+.tag{font-family:var(--mono);color:var(--db);white-space:nowrap}
+.loc{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+.loc:hover{color:var(--req)}
+.chip{display:inline-block;padding:1px 8px;border-radius:20px;font-size:11.5px;
+  border:1px solid var(--line);background:var(--panel2);color:var(--muted);white-space:nowrap}
+.chip.req{color:var(--req);border-color:var(--req)}
+.chip.resp{color:var(--resp);border-color:var(--resp)}
+.chip.push{color:var(--push);border-color:var(--push)}
+.chip.db{color:var(--db);border-color:var(--db)}
+.chip.err{color:var(--err);border-color:var(--err)}
+.chip.local{color:var(--local);border-color:var(--local)}
+pre{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:11px 13px;
+  overflow:auto;font-family:var(--mono);font-size:12.4px;line-height:1.55;color:var(--ink)}
+.note{background:var(--panel2);border-left:3px solid var(--db);padding:8px 12px;border-radius:0 6px 6px 0;
+  font-size:13px;color:var(--muted);margin:10px 0}
+.note b{color:var(--ink)}
+/* ---------- 时序图 ---------- */
+.seq-layout{display:grid;grid-template-columns:minmax(0,1fr) 396px;gap:16px;align-items:start}
+@media(max-width:1180px){.seq-layout{grid-template-columns:minmax(0,1fr)}}
+.seq{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 14px 8px;overflow:hidden}
+.lane-head{display:grid;position:sticky;top:47px;background:var(--panel);z-index:6;padding:10px 0 8px;
+  border-bottom:1px solid var(--line)}
+.lane-head div{text-align:center;font-size:12.4px;font-weight:600;color:var(--muted);padding:0 4px}
+.lane-head div span{display:block;font-size:10.5px;font-weight:400;opacity:.8}
+.lanes{position:relative;margin-top:2px}
+.guides{position:absolute;inset:0;pointer-events:none;z-index:0}
+.guides i{position:absolute;top:0;bottom:0;width:1px;background:var(--line2)}
+.phase{position:relative;z-index:2;margin:12px 0 6px;padding:3px 10px;border-radius:6px;
+  background:var(--ink);color:var(--bg);font-size:12px;font-weight:600;display:inline-block}
+.row{position:relative;z-index:2;padding:3px 0}
+.row .sel{position:absolute;left:-34px;top:6px;width:22px;height:22px;border-radius:50%;
+  border:1px solid var(--line);background:var(--panel2);color:var(--muted);
+  font-size:11px;text-align:center;line-height:21px;font-family:var(--mono)}
+.span{position:relative;padding:3px 0 9px;cursor:pointer}
+.span .bar{position:absolute;left:0;right:0;bottom:2px;height:2px;background:var(--req)}
+.span .bar::after{content:"";position:absolute;bottom:-4px;border:5px solid transparent}
+.span.r .bar::after{right:-1px;border-left-color:var(--req);border-right:0}
+.span.l .bar::after{left:-1px;border-right-color:var(--req);border-left:0}
+.span .t{font-size:12.6px;padding:0 6px}
+.span .t b{font-family:var(--mono);font-size:11.6px;margin-right:5px}
+.span:hover .t,.row.on .span .t{background:var(--panel2);border-radius:5px;box-shadow:inset 0 0 0 1px var(--line)}
+.row.on .span .bar{box-shadow:0 0 0 2px var(--panel),0 0 0 3px currentColor}
+.span.resp .bar{background:var(--resp)} .span.resp.r .bar::after{border-left-color:var(--resp)}
+.span.resp.l .bar::after{border-right-color:var(--resp)}
+.span.push .bar{height:0;border-top:2px dashed var(--push)}
+.span.push.r .bar::after{border-left-color:var(--push)}
+.span.push.l .bar::after{border-right-color:var(--push)}
+.span.db .bar{background:var(--db);height:0;border-top:2px dotted var(--db)}
+.span.db.r .bar::after{border-left-color:var(--db)}
+.span.db.l .bar::after{border-right-color:var(--db)}
+.span.local .bar{height:0;border-top:2px dashed var(--local)}
+.span.local.r .bar::after{border-left-color:var(--local)}
+.span.local.l .bar::after{border-right-color:var(--local)}
+.span.req,.span.resp,.span.push,.span.db,.span.local{color:var(--ink)}
+.span.self{border:1px dashed var(--local);border-radius:7px;padding:5px 9px;margin:2px 0}
+.span.self .t{padding:0;font-size:12.4px;color:var(--ink)}
+.span.self .t b{color:var(--local)}
+.span.self:hover{background:var(--panel2)}
+.span .t i{font-style:normal;color:var(--muted)}
+/* ---------- 详情面板 ---------- */
+.detail{position:sticky;top:110px;background:var(--panel);border:1px solid var(--line);
+  border-radius:10px;padding:14px;max-height:calc(100vh - 130px);overflow:auto}
+@media(max-width:1180px){.detail{position:static;max-height:none}}
+.detail h4{margin:0 0 3px;font-size:15px}
+.detail .dh{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.detail section{margin-top:12px}
+.detail section>h5{margin:0 0 5px;font-size:11.5px;letter-spacing:1px;color:var(--muted);text-transform:uppercase}
+ul.tight{margin:0;padding-left:18px}
+ul.tight li{margin:3px 0;font-size:13px}
+ol.tight{margin:0;padding-left:20px}
+ol.tight li{margin:4px 0;font-size:13px}
+ol.tight li em{font-style:normal;color:var(--err);font-family:var(--mono);font-size:12px}
+.inline-detail{margin:4px 0 10px;border-left:3px solid var(--req);padding:2px 0 2px 12px;display:none}
+.deep .inline-detail{display:block}
+.deep .detail{display:none}
+.hidden{display:none}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13px}
+.kv b{color:var(--muted);font-weight:600}
+.bits{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:2px;margin:10px 0;
+  font-family:var(--mono);font-size:12px;text-align:center}
+.bits div{border:1px solid var(--line);background:var(--panel2);padding:7px 4px;border-radius:5px}
+.bits div u{display:block;text-decoration:none;color:var(--req);font-weight:700}
+.bits div s{display:block;text-decoration:none;color:var(--muted);font-size:11px}
+.machine{margin-bottom:22px}
+.rail{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:8px 0 12px}
+.st{border:1.5px solid var(--req);border-radius:7px;padding:5px 11px;background:var(--panel2);
+  font-family:var(--mono);font-size:12.5px}
+.st u{display:block;text-decoration:none;font-family:var(--sans);font-size:11.5px;color:var(--muted)}
+.st.terminal{border-color:var(--resp)}
+.st.bad{border-color:var(--err)}
+.ar{color:var(--muted);font-size:15px}
+/* ---- 状态卡片板：由 rail + edges 自动派生 ---- */
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:10px 0 13px}
+.bs{border:1px solid var(--line);border-left:4px solid var(--req);border-radius:8px;
+    background:var(--panel2);padding:8px 11px 9px}
+.bs.terminal{border-left-color:var(--resp)}
+.bs.bad{border-left-color:var(--err)}
+.bs.ghost{border-left-color:var(--local)}
+.bs h5{margin:0;font-family:var(--mono);font-size:12.6px;color:var(--ink)}
+.bs .sd{color:var(--muted);font-size:11.5px;margin:1px 0 5px}
+.bs .ix{display:inline-block;font-size:10.5px;color:var(--muted);border:1px solid var(--line);
+        border-radius:4px;padding:0 4px;margin-left:5px;font-family:var(--mono);font-weight:400}
+.bs .tr{font-size:11.6px;line-height:1.45;border-top:1px dashed var(--line);padding-top:4px;margin-top:4px}
+.bs .tr b{font-family:var(--mono);font-weight:700}
+.bs .tr.out b{color:var(--req)}
+.bs .tr.in b{color:var(--resp)}
+.bs .tr.self b{color:var(--push)}
+.bs .tr i{display:block;font-style:normal;color:var(--muted)}
+.bs .none{color:var(--muted);font-size:11.5px;border-top:1px dashed var(--line);margin-top:5px;padding-top:4px}
+/* ---- 双线程所有权与队列管道 ---- */
+.twin{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:0;
+      border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:10px 0}
+.twin .col{padding:10px 13px;background:var(--panel2)}
+.twin .col+.col{border-left:1px dashed var(--line)}
+.twin h5{margin:0 0 3px;font-size:13px}
+.twin .own{font-size:11px;color:var(--muted);font-family:var(--mono);margin-bottom:6px}
+.qflow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin:9px 0}
+.qflow span{border:1px solid var(--line);border-radius:7px;background:var(--panel2);
+            padding:6px 10px;font-size:12px}
+.qflow span b{display:block;font-family:var(--mono);font-size:12.2px}
+.qflow span i{display:block;font-style:normal;font-size:11px;color:var(--muted)}
+.qflow em{align-self:center;color:var(--muted);font-style:normal;font-size:15px}
+.qflow span.fwd{border-color:var(--req)}
+.qflow span.bwd{border-color:var(--resp)}
+.qflow span.share{border-color:var(--db)}
+.search{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.search input{flex:1;max-width:340px;background:var(--panel);border:1px solid var(--line);
+  border-radius:7px;padding:7px 11px;color:var(--ink);font-size:13px;font-family:var(--mono)}
+.small{font-size:12.4px;color:var(--muted)}
+footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12.4px}
+@media print{.top,nav,.detail{display:none}.shell{grid-template-columns:1fr}.deep .inline-detail{display:block}}
+
+.erscroll{overflow-x:auto;border:1px solid var(--line2);border-radius:8px;background:var(--panel2);padding:6px}
+.er-svg{display:block}
+.er-svg text{font-family:var(--sans);font-size:11.2px;fill:var(--ink)}
+.er-svg .er-n{font-family:var(--mono);font-size:11.6px;font-weight:700;fill:#fff}
+.er-svg .er-n2{font-size:12px;font-weight:700;fill:var(--muted)}
+.er-svg .er-zh{font-size:10.4px;fill:#e8eef6}
+.er-svg .er-c{font-family:var(--mono);font-size:10.4px}
+.er-svg .er-t{font-family:var(--mono);font-size:9.8px;fill:var(--muted)}
+.er-svg .er-k{font-family:var(--mono);font-size:9.8px;font-weight:700}
+.er-svg .er-lab{font-family:var(--mono);font-size:9.6px;fill:#7b8794}
+.er-svg .er-card{font-size:10.4px;font-weight:700;fill:#7b8794}
+.er-svg g.er-ent:hover rect{stroke:#2563eb;stroke-width:1.6}
+table tr td.memgrp{background:#eef3f9;color:var(--muted);font-weight:700;font-size:12px;letter-spacing:.4px}
+
+</style>
+</head>
+<body>
+<header class="top">
+  <div><b>CCP v2 协议设计与数据流</b> <span class="sub">网络协议设计实践 Lab3 · ccp_linux · 客户端 = GTK 主线程 + worker 线程 · 只讲协议与数据流</span></div>
+  <div class="sp"></div>
+  <button id="deepBtn" title="把每帧细节内联展开，便于顺序阅读与打印">顺序阅读：关</button>
+  <button id="themeBtn">◐ 主题</button>
+</header>
+<div class="shell">
+<nav id="nav"></nav>
+<main id="main"></main>
+</div>
+<footer style="margin-left:264px">
+数据全部来自本仓库源码实测：<code>include/ccp.h</code>、<code>include/net.h</code>、<code>include/tlv.h</code>、<code>include/store.h</code>、
+<code>src/tlv.c</code>、<code>src/net.c</code>、<code>src/proto.c</code>、<code>src/server.c</code>、<code>src/client_gtk.c</code>、<code>src/store_mysql.c</code>、<code>sql/schema_v2.sql</code>。
+行号可点击，指向生成本文档时的代码位置。
+</footer>
+<script>
+/* ==================================================================
+   第一部分：全局常量、错误码、数据库表、嵌套条目结构
+   ================================================================== */
+const RC = [
+["0x0000","RC_OK","成功。应答里几乎都放在 tag 0x01",""],
+["0x0001","RC_BAD_PARAM","TLV 必填 tag 缺失、长度不符、取值越界","几乎所有 on_*"],
+["0x0002","RC_NO_USER","账号查不到 / 用户不存在","on_login、on_friend_add"],
+["0x0003","RC_BAD_PASSWORD","上行摘要与 v2_user.pwd_digest 不等","on_login server.c:531"],
+["0x0004","RC_KICKED","同账号旧连接被顶下线，只出现在 0x0107","kick_conn :254"],
+["0x0005","RC_NOT_LOGIN","未认证连接发了白名单外的命令","handle_frame server.c:2230"],
+["0x0006","RC_NOT_FRIEND","不是好友，不能私聊/发文件/入群","on_p2p_send :1303"],
+["0x0007","RC_NO_PERMISSION","操作者不是群主/管理员，或不是申请收件人","group_store_rc :336"],
+["0x0008","RC_NO_GROUP","群不存在或 deleted=1","group_store_rc :335"],
+["0x0009","RC_ALREADY_FRIEND","双方已是好友，无需再申请","on_friend_add :768"],
+["0x000A","RC_NO_FILE","文件记录不存在、已结束、或不属于该连接","on_file_*"],
+["0x000B","RC_DIGEST_MISMATCH","服务端重算 SHA-256 与声明/入库值不符","on_file_complete :2009"],
+["0x000C","RC_FILE_REJECTED","接收方点了拒绝","on_file_accept :1736"],
+["0x000D","RC_BUSY","存储层错误、配额满、编码失败——可重试","各处兜底"],
+["0x000E","RC_VERSION_UNSUPPORT","flag 带 ENCRYPTED/FRAGMENT、命令字未实现、或帧头 version 字段不符","handle_frame :2221 / :2268，收帧处 :2457"],
+["0x000F","RC_RATE_LIMITED","仅定义与命名，服务端从不返回","代码中无产出点"],
+["0x0010","RC_ACCOUNT_EXISTS","账号唯一键冲突（ER_DUP_ENTRY）","on_register :406"],
+["0x0011","RC_ACCOUNT_INVALID","账号格式非法（长度/归一化失败）","on_register :396"],
+["0x0012","RC_GROUP_MEMBER_INVALID","踢群主、目标不在群内、超 512 容量","on_group_kick :1110"],
+["0x0013","RC_FILE_NOT_READY","上传尚未完成就想让对方下载","on_file_complete :2005"],
+["0x0014","RC_FILE_OFFSET","分块 offset 与对端记录不等，或 last 位不一致","on_file_data :1803"],
+["0x0015","RC_FILE_STORAGE","服务端/客户端读写缓存文件失败","on_file_data :1813"],
+["0x0016","RC_FILE_TOO_LARGE","超过 CCP_MAX_FILE_SIZE = 100 MiB","on_file_offer :1602"]
+];
+
+const LIMITS = [
+["CCP_HDR_LEN","14 字节","帧头长度","include/ccp.h:9"],
+["CCP_MAGIC","0x4350","帧起始魔数，解析不符即判非法帧","include/ccp.h:8"],
+["CCP_MAX_BODY","1 MiB","单帧 body 上限；conn_send 超限直接返回 -1","include/ccp.h:10"],
+["CCP_MAX_FRAG / CCP_CHUNK_SIZE","60,000 字节","文件分块大小，收发两侧同一常量","include/ccp.h:11-12"],
+["CCP_WINDOW_DEF","1","滑动窗口=1，即停等：发一块等一个 ACK","include/ccp.h:13"],
+["CCP_MAX_FILE_SIZE","100 MiB","单个文件大小上限","include/ccp.h:14"],
+["CCP_MAX_GROUP_SIZE","512","群成员上限（建群去重后、邀请叠加现有数后都要卡）","include/ccp.h:15"],
+["CCP_MAX_FILE_ITEMS","64","接收方待处理文件列表长度；同时也是服务端文件缓冲与 MAX_FILES 槽位数","include/ccp.h:16"],
+["MAX_CONTENT","8,192","消息正文上限，对应 content VARBINARY(8192)","include/store.h:9"],
+["MAX_CONN","64","服务端连接槽上限，超了直接 reject_busy","src/server.c:24"],
+["MAX_BATCH","50","离线同步单请求最大条数（客户端也固定 50）","src/server.c:26"],
+["LIST_PAGE_BUDGET","0xD000","列表 TLV 单页字节预算，因为 len 字段只有 16 位","src/server.c:34"],
+["FRIEND_CAP / GROUP_LIST_CAP","1024","好友列表、群列表单次缓冲上限","src/server.c:27,30"],
+["FRIEND_REQ_CAP","256","登录后补推待处理好友申请的上限","src/server.c:28"],
+["HB_TIMEOUT_MS","90,000","空闲 90 秒无帧即回收连接（Linux 客户端心跳 25 秒）","src/server.c:25"],
+["MAX_FILES","16","客户端文件传输槽上限","src/client_gtk.c:191"],
+["WORKER_POLL","20 ms","worker 线程一轮的空闲睡眠","src/client_gtk.c:526"],
+["DRAIN_TICK","50 ms","主线程排空 g_evq 的 g_timeout 周期","src/client_gtk.c:4436"],
+["会话 TTL","24 小时","store_session_create 写 expire_ms = now + 24h","src/server.c:520"],
+["文件 expire_ms","24 小时","每次进度更新都续期；过期即 FA_TIMEOUT 中止","src/server.c:1599"],
+["离线消息保留","7 天","v2_offline.expire_ms，过期由 store_offline_purge 每轮最多删 500 行","src/store_mysql.c:18"]
+];
+
+/* 嵌套条目（list 里的一个 elem）的 tag 结构，多命令共用 */
+const ITEMS = {
+msg_item:["proto_put_msg_item · src/proto.c:5-17",[
+["0x01","u64","msg_id（v2_message 自增主键）"],
+["0x02","u8","conv_type：CT_P2P=1 / CT_GROUP=2"],
+["0x03","u64","conv_id：单聊=对方 uid，群聊=gid"],
+["0x04","u64","from_uid 发送者"],
+["0x05","u8","msg_type：MT_TEXT=1 / EMOJI=2 / FILE_REF=3 / IMAGE_REF=4"],
+["0x06","bytes","content 正文原始字节（≤8192）"],
+["0x07","u64","send_ms 服务端落库时间"]
+]],
+friend_item:["proto_put_friend_item · src/proto.c:20-29",[
+["0x01","u64","user_id 好友 uid"],
+["0x02","str","account 对端账号"],
+["0x03","str","nickname 对端昵称"],
+["0x04","str","alias 我对他的备注（可为空串）"],
+["0x05","u8","status 在线状态——取实时 conn_status()，非库里的持久值"],
+["0x06","u64","last_online 取 u.last_login_ms"]
+]],
+group_item:["proto_put_group_item · src/proto.c:32-39",[
+["0x01","u64","group_id"],["0x02","str","群名"],
+["0x03","u16","member_count（v2_group 冗余计数）"],["0x04","u8","my_role：OWNER=0/ADMIN=1/MEMBER=2，查不到兜底为 2"]
+]],
+member_item:["proto_put_member_item · src/proto.c:42-50",[
+["0x01","u64","user_id"],["0x02","str","account"],["0x03","str","nickname"],
+["0x04","u8","role"],["0x05","u64","join_time——服务端硬编码写 0（src/server.c:1176），未取 v2_group_member.join_ms"]
+]],
+file_item:["put_file_item_for · src/server.c:1354-1387",[
+["0x01","u64","file_id"],["0x02","u64","from_uid"],["0x03","u64","to_uid"],
+["0x04","bytes","name 文件名（不带结尾 0，长度即实际字符数）"],
+["0x05","u64","size 总字节"],["0x06","bytes(32)","SHA-256 摘要"],
+["0x07","u8","state FS_*"],["0x08","u64","upload_offset 已上传"],
+["0x09","u64","download_offset 已下载"],["0x0A","u64","expire_ms"]
+]]
+};
+
+const DB = [
+["v2_user","用户主表",[["user_id","BIGINT UNSIGNED AI PK"],["account","VARCHAR(32) ascii_bin UNIQUE(uk_user_account)"],["nickname","VARCHAR(64)"],["pwd_salt","BINARY(16)"],["pwd_digest","BINARY(32)"],["status","TINYINT 默认 0"],["last_login_ms","BIGINT"],["created_ms","BIGINT"]],["idx_user_status(status)","account 唯一键使注册天然防重"],["注册时盐与摘要都由客户端算好上行，服务端只存不比对；status 是持久在线态，登录写、断线置 0"]],
+["v2_session","登录会话",[["session_id","BINARY(32) PK"],["user_id","BIGINT UNIQUE(uk_session_user)"],["device_id","VARCHAR(64)"],["expire_ms","BIGINT"]],["FK user_id ON DELETE CASCADE","uk_session_user = 一人只能有一行会话"],["session_id 就是 conn_t.skey；顶号的真正判定其实走内存 conn_by_user()，本表只做事后落库与回收"]],
+["v2_friend","好友关系",[["user_id","BIGINT PK 的一部分"],["peer_id","BIGINT PK 的一部分"],["alias","VARCHAR(64) NULL"],["created_ms","BIGINT"]],["PK(user_id,peer_id)","idx_friend_peer","chk_friend_not_self"],["单向两行：friend_insert_pair 一次插 (a,b) 与 (b,a)，故 alias 各自独立、互不可见；删除用 OR 一次删两行"]],
+["v2_friend_request","加好友申请",[["request_id","BIGINT AI PK"],["from_uid","BIGINT"],["to_uid","BIGINT"],["verify_msg","VARCHAR(128)"],["state","TINYINT 0待处理/1同意/2拒绝"],["created_ms","BIGINT"]],["idx_request_to(to_uid,state,request_id)","chk_request_not_self"],["同一对 from/to 已有 state=0 的单会被复用，不覆盖附言（store_req_create 返回 1）"]],
+["v2_group","群档案",[["group_id","BIGINT AI PK"],["group_name","VARCHAR(64)"],["owner_uid","BIGINT"],["member_count","INT UNSIGNED 冗余计数"],["deleted","TINYINT 0/1"],["created_ms","BIGINT"]],["idx_group_owner","idx_group_active(deleted,group_id)","FK owner ON DELETE RESTRICT"],["解散不删行，只置 deleted=1；所有查询都带 g.deleted=0"]],
+["v2_group_member","群成员",[["group_id","BIGINT"],["user_id","BIGINT"],["role","TINYINT 默认 2"],["join_ms","BIGINT"]],["PK(group_id,user_id)","idx_member_user(user_id,group_id)"],["加入=INSERT、退出/踢出=物理 DELETE（不是状态位）；member_count 由 group_update_count 同步回 v2_group"]],
+["v2_group_event","群事件流水",[["event_id","BIGINT AI PK"],["group_id","BIGINT"],["event_type","TINYINT"],["operator_uid","BIGINT NULL"],["target_uid","BIGINT NULL"],["event_ms","BIGINT"]],["FK group ON DELETE CASCADE","FK operator/target ON DELETE SET NULL","idx_group_event(group_id,event_id)"],"【本轮补录】成员变动流水：加入/退出/被踢/改名各追加一行，group_add_event（src/store_mysql.c:1407）被建群、邀请同意、踢人、退群四条路径共同调用；只追加不更新，客户端靠它解释「谁把谁踢了」"],
+["v2_group_invite","入群邀请",[["invite_id","BIGINT AI PK"],["group_id","BIGINT"],["from_uid","BIGINT"],["to_uid","BIGINT"],["verify_msg","VARCHAR(128)"],["state","TINYINT CHECK IN(0,1,2)"],["created_ms","BIGINT"]],["idx_group_invite_to(to_uid,state,invite_id)","chk_group_invite_not_self"],["邀请阶段绝不写成员表；只有 INVITE_RESULT 本人同意才 INSERT v2_group_member，且同意时再校验一次好友关系仍成立"]],
+["v2_message","聊天消息",[["msg_id","BIGINT AI PK"],["conv_type","TINYINT CHECK IN(1,2)"],["conv_id","BIGINT"],["from_uid","BIGINT"],["msg_type","TINYINT CHECK IN(1,2,3,4)"],["content","VARBINARY(8192)"],["client_msg_no","BIGINT CHECK &lt;>0"],["send_ms","BIGINT"]],["uk_message_idem(from_uid,client_msg_no)","idx_message_conv","idx_message_from"],["幂等靠这个唯一键：号相同且 conv/type/content 全等→复用旧 msg_id；不等→STORE_IDEM_CONFLICT。表内没有 seq、没有已读位"]],
+["v2_offline","离线待投队列",[["user_id","BIGINT"],["msg_id","BIGINT"],["expire_ms","BIGINT"]],["PK(user_id,msg_id)","idx_offline_cursor(user_id,msg_id)","idx_offline_expire","双 FK ON DELETE CASCADE"],["一消息多收件人=多行；用户确认即 DELETE 该行。游标分页用 msg_id>?，无每用户条数上限"]],
+["v2_file","文件传输任务",[["file_id","BIGINT AI PK"],["from_uid","BIGINT"],["to_uid","BIGINT"],["file_name","VARCHAR(255)"],["file_size","BIGINT UNSIGNED"],["file_digest","BINARY(32)"],["mode","TINYINT 默认 1=FM_RELAY"],["state","TINYINT CHECK IN(0,1,2,3,4)"],["upload_offset","BIGINT CHECK &lt;=file_size"],["download_offset","BIGINT CHECK &lt;=file_size"],["storage_path","VARCHAR(512)"],["expire_ms","BIGINT"],["created_ms","BIGINT"]],["idx_file_receiver(to_uid,state,file_id)","idx_file_sender","idx_file_expire","chk_file_not_self"],["断点续传的全部真相就是这两个 offset；CHECK 约束保证偏移不会超过声明大小，服务端即使有 bug 也写不进脏进度"]],
+["v2_file_member","群文件成员进度",[["file_id","BIGINT PK 的一部分"],["user_id","BIGINT PK 的一部分"],["state","TINYINT FMS_*"],["download_offset","BIGINT"],["updated_ms","BIGINT"]],["PK(file_id,user_id)","idx_file_member_user(user_id,state,file_id)","双 FK ON DELETE CASCADE","chk_file_member_state CHECK(state IN(0,1,2,3))"],"【本轮补录】群文件的「每人一行」进度表：没有行 = 该成员还没对这份文件表过态；store_group_file_pending（src/store_mysql.c:3115）用 LEFT JOIN 数出还没处理的人数，人数归零才把 v2_file 结算为 FS_COMPLETED"]
+];
+/* ==================================================================
+   第二部分：帧字典 F —— 每条命令的 TLV tag 清单 / 服务端处理函数 /
+   校验闸门 / 错误码出口 / 落库点。行号均为源码实测。
+   ================================================================== */
+const F = {
+/* ---------------- 0x01xx 认证与连接 ---------------- */
+SALT_REQ:{n:"CMD_SALT_REQ",hex:"0x010C",dir:"C→S",kind:"请求",resp:"SALT_RESP",h:"on_salt",at:"src/server.c:400",
+ tags:[["0x01","str","账号（服务端 account_normalize 归一化后再查）"]],
+ gates:["缺 0x01 或归一化失败","store_user_by_account 返回 &lt;0（存储错误）","返回 0（查无此人）"],
+ err:[["RC_BAD_PARAM","账号缺失/非法","src/server.c:408"],["RC_BUSY","存储层错误","src/server.c:411"],["RC_NO_USER","账号不存在","src/server.c:412"]],
+ store:[["store_user_by_account","SELECT user_id,account,nickname,pwd_salt,pwd_digest,status,last_login_ms,created_ms FROM v2_user WHERE account=?","src/store_mysql.c:712"]],
+ note:"登录的第一步，这一帧只带账号。明文口令留在主线程的 <code>static char g_login_password[128]</code>（src/client_gtk.c:147），只在本机参与摘要，绝不上行。"},
+SALT_RESP:{n:"CMD_SALT_RESP",hex:"0x010D",dir:"S→C",kind:"应答",h:"on_salt",at:"src/server.c:402",
+ tags:[["0x01","u16","RC"],["0x02","bytes(16)","该用户的 pwd_salt——仅 RC_OK 时写入"]],
+ note:"客户端拿到盐后本地算 digest = SHA-256(salt ‖ password)，单次、无 PBKDF2、无迭代，实现在 src/client_gtk.c:1075-1082（digest_of）。服务端从不重算，只把上行的 digest 与库中 pwd_digest 逐字节比对（digest_equal，src/server.c:170）。"},
+REGISTER_REQ:{n:"CMD_REGISTER_REQ",hex:"0x0108",dir:"C→S",kind:"请求",resp:"REGISTER_RESP",h:"on_register",at:"src/server.c:359",
+ tags:[["0x01","str","账号（必填）"],["0x02","str","昵称（可选，空则用账号）"],["0x03","bytes(16)","客户端生成的随机盐，长度必须正好 16"],["0x04","bytes(32)","SHA-256(盐‖密码)，长度必须正好 32"],["0x05","str","device 设备标识（可选）"]],
+ gates:["必填缺失/长度不符/归一化失败","0x02 或 0x05 类型或形态错误","store_user_register 返回 1 = ER_DUP_ENTRY","返回 &lt;0 = 存储错误"],
+ err:[["RC_ACCOUNT_INVALID","账号非法","src/server.c:371"],["RC_BAD_PARAM","昵称/字段形态错误","src/server.c:364"],["RC_ACCOUNT_EXISTS","账号已存在","src/server.c:381"],["RC_BUSY","存储层错误","src/server.c:383"]],
+ store:[["store_user_register","INSERT INTO v2_user(account,nickname,pwd_salt,pwd_digest,status,created_ms) VALUES(?,?,?,? ,0,?)","src/store_mysql.c:688"]],
+ note:"关键设计：盐在客户端生成、摘要在客户端计算，服务端只存不比对。好处是明文口令永不出网；代价是服务端拿到摘要即可冒充，等价于摘要即密码，无 TLS 时链路仍需信任内网。"},
+REGISTER_RESP:{n:"CMD_REGISTER_RESP",hex:"0x0109",dir:"S→C",kind:"应答",h:"on_register",at:"src/server.c:359",
+ tags:[["0x01","u16","RC"],["0x02","u64","新分配的 user_id——仅 RC_OK 时写入"],["0x03","u64","服务端 now_ms()"]]},
+LOGIN_REQ:{n:"CMD_LOGIN_REQ",hex:"0x0101",dir:"C→S",kind:"请求",resp:"LOGIN_RESP",h:"on_login",at:"src/server.c:458",
+ tags:[["0x01","str","账号"],["0x02","bytes(32)","密码摘要"],["0x03","str","device 标识（可不携带，但携带就必须形态正确）"],["0x04","u64","客户端时间戳（毫秒）"],["0x05","u8","期望在线状态，缺省 ST_ONLINE，必须落在 ST_ONLINE(1)..ST_HIDDEN(4)"]],
+ gates:["已认证连接（CS_AUTHED）再登录 → RC_BUSY","0x01 缺失或归一化失败 / 0x02 不是 32 字节 / 0x03 或 0x05 形态错误","client_time 与服务端偏差 >300000ms —— 只 LOGW，不拒绝","查库出错 / 无此用户","digest_equal 失败","好友表与离线计数查询失败","store_session_create 失败","写状态或 touch_login 失败 → 回滚 store_session_delete","应答编码失败 → 回滚会话"],
+ err:[["RC_BUSY","已登录重复登录 / 存储错误 / 回滚","src/server.c:471"],["RC_BAD_PARAM","字段缺失或 status 越界","src/server.c:479"],["RC_NO_USER","账号不存在","src/server.c:498"],["RC_BAD_PASSWORD","摘要不匹配","src/server.c:502"]],
+ store:[["store_user_by_account","按 account 取 pwd_salt/pwd_digest 等 8 列","src/store_mysql.c:712"],["store_friend_list + store_offline_count","组装在线好友列表与待同步条数","src/server.c:503"],["store_session_create","INSERT INTO v2_session(session_id,user_id,device_id,expire_ms) ON DUPLICATE KEY UPDATE… expire=now+24h","src/store_mysql.c:784"],["store_user_set_status","UPDATE v2_user SET status=?","src/store_mysql.c:758"],["store_user_touch_login","UPDATE v2_user SET last_login_ms=?","src/store_mysql.c:771"]],
+ note:"device 只做落库与日志，不参与顶号判定——顶号只看 user_id。"},
+LOGIN_RESP:{n:"CMD_LOGIN_RESP",hex:"0x0102",dir:"S→C",kind:"应答",h:"on_login",at:"src/server.c:489",
+ tags:[["0x01","u16","RC"],["0x02","bytes(32)","session_id（= conn_t.skey）"],["0x03","u64","user_id"],["0x04","str","账号"],["0x05","str","昵称"],["0x06","u64","服务端 now_ms()"],["0x07","list&lt;u64&gt;","当前在线的好友 uid 裸列表"],["0x08","u32","离线消息条数（封顶 0xFFFFFFFF）"],["0x09","u8","是否有离线消息"]],
+ note:"0x07 让客户端第一批就标出谁在线；0x08/0x09 决定是否启动离线同步分页链。Linux 客户端对应 handle_login_resp，见 src/client_gtk.c:2454。"},
+KICK_NOTIFY:{n:"CMD_KICK_NOTIFY",hex:"0x0107",dir:"S→C",kind:"推送",h:"kick_conn",at:"src/server.c:232",
+ tags:[["0x01","u16","RC_KICKED"]],
+ store:[["（不写表）","kick_conn 只发 0x0107 + 置 CS_CLOSED/closing/closed（src/server.c:238-245），一行表都不写；会话与用户态由后续 close_slot 或新登录覆盖处理","src/server.c:232"]],
+ note:"顺序：新登录先成功，再踢旧的。被踢方这帧用 drop_conn_after_flush 语义送达——只写不读，tx 缓冲排空才真正关 socket。"},
+LOGOUT_REQ:{n:"CMD_LOGOUT_REQ",hex:"0x0103",dir:"C→S",kind:"请求",resp:"LOGOUT_RESP",h:"on_logout",at:"src/server.c:591",
+ tags:[["—","—","body 为空，客户端不写任何 tag（send_empty，src/client_gtk.c:331 / 调用点 :3400）"]],
+ note:"服务端不做任何校验，直接回 RC_OK 并 drop_conn_after_flush。这是“先应答再断开”的优雅关闭样板。"},
+LOGOUT_RESP:{n:"CMD_LOGOUT_RESP",hex:"0x0104",dir:"S→C",kind:"应答",h:"on_logout",at:"src/server.c:591",
+ tags:[["0x01","u16","RC_OK（proto_send_result）"]]},
+HB_REQ:{n:"CMD_HEARTBEAT_REQ",hex:"0x0105",dir:"C→S",kind:"请求",resp:"HB_RESP",h:"heartbeat",at:"src/server.c:2158",
+ tags:[["0x01","u64","客户端 now_ms()"]],
+ note:"客户端每 25 秒发一次（g_timeout_add(25000, hb_tick)，src/client_gtk.c:4437 → :3407），只要 g_connected 就发、不问 g_authed——它是唯一允许出现在 CS_INIT 连接上的业务帧。服务端的作用只有一个：handle_frame 开头 c->last_ms = now_ms()（src/server.c:2155），用它对抗 90 秒空闲回收。"},
+HB_RESP:{n:"CMD_HEARTBEAT_RESP",hex:"0x0106",dir:"S→C",kind:"应答",h:"heartbeat",at:"src/server.c:2158",
+ tags:[["0x01","u64","服务端 now_ms()"]],
+ note:"客户端 handle_event 里没有对应分支——不回上层处理，代码中无时钟校准逻辑。"},
+ERROR:{n:"CMD_ERROR",hex:"0x0701",dir:"S→C",kind:"推送（错误）",h:"proto_send_error",at:"src/proto.c:64",
+ tags:[["0x01","u16","rc"],["0x02","u16","出错的原命令字"],["0x03","str","错误描述（ccp_rc_name 反查）"]],
+ note:"未认证连接发业务帧（RC_NOT_LOGIN）、未知命令字（RC_VERSION_UNSUPPORT）、列表编码失败等走这里，而不是走各自的 RESP。Linux 客户端的 handle_error（src/client_gtk.c:3161-3172）只把 rc 与被拒绝的原命令字写成一行系统提示，<b>不回滚任何东西</b>——这份代码里没有请求槽，因此也没有草稿可回滚。"},
+NOTICE:{n:"CMD_NOTICE",hex:"0x0702",dir:"S→C",kind:"推送（提示）",h:"proto_send_notice",at:"src/proto.c:80",
+ tags:[["0x01","u8","type 提示类型"],["0x02","str","content 文案"]],
+ note:"例如“对方当前离线，消息已存入离线队列”（src/server.c:1270）、“对方已同意好友申请”。纯信息帧，不需要确认。"},
+
+/* ---------------- 0x03xx 好友 ---------------- */
+FLIST_REQ:{n:"CMD_FRIEND_LIST_REQ",hex:"0x0301",dir:"C→S",kind:"请求",resp:"FLIST_RESP",h:"on_friend_list",at:"src/server.c:660",
+ tags:[["0x01","u32","offset 分页偏移"]],
+ note:"offset=0 表示重拉整张表。Linux 端没有「翻页链」对象：每一页直接 friend_upsert 覆盖同 uid 的记录，靠 has_more/next_offset 串成链（src/client_gtk.c:2509-2555）。"},
+FLIST_RESP:{n:"CMD_FRIEND_LIST_RESP",hex:"0x0302",dir:"S→C",kind:"应答",h:"on_friend_list",at:"src/server.c:662",
+ tags:[["0x01","u16","RC"],["0x02","list&lt;friend_item&gt;","本页好友"],["0x03","u8","has_more"],["0x04","u32","next_offset"]],
+ gates:["store_friend_list 返回 &lt;0（存储错误）","单页字节数逼近 LIST_PAGE_BUDGET 0xD000 时截断当页","整体编码失败"],
+ err:[["RC_BUSY","存储错误或编码失败","src/server.c:666"]],
+ store:[["store_friend_list","SELECT f.peer_id,u.account,u.nickname,COALESCE(f.alias,''),u.status,u.last_login_ms FROM v2_friend f JOIN v2_user u ON u.user_id=f.peer_id WHERE f.user_id=? ORDER BY f.peer_id LIMIT ?","src/store_mysql.c:970"]],
+ note:"status 字段被 conn_status() 实时覆盖（src/server.c:132），所以列表里的在线态比库里持久值准确。"},
+FADD_REQ:{n:"CMD_FRIEND_ADD_REQ",hex:"0x0303",dir:"C→S",kind:"请求",resp:"FADD_RESP",h:"on_friend_add",at:"src/server.c:696",
+ tags:[["0x01","u64","target uid（与 0x03 二选一）"],["0x02","str","verify_msg 附言，≤128"],["0x03","str","account（与 0x01 二选一，用账号搜人）"]],
+ gates:["0x01 与 0x03 都缺 / 都存在","账号归一化或用户查询失败","查无此人","加自己","store_friend_exists==1 已是好友","store_req_create 失败"],
+ err:[["RC_BAD_PARAM","参数形态或加自己","src/server.c:705"],["RC_ACCOUNT_INVALID","账号非法","src/server.c:714"],["RC_NO_USER","用户不存在","src/server.c:725"],["RC_ALREADY_FRIEND","已经是好友","src/server.c:735"],["RC_BUSY","存储错误","src/server.c:721"]],
+ store:[["store_friend_exists","SELECT 1 FROM v2_friend WHERE user_id=? AND peer_id=?","src/store_mysql.c:810"],["store_req_create","INSERT INTO v2_friend_request(from_uid,to_uid,verify_msg,state,created_ms) VALUES(?,?,?,0,?)；同一对已有未处理单则复用并返回 1（附言不覆盖）","src/store_mysql.c:1019"]]},
+FADD_RESP:{n:"CMD_FRIEND_ADD_RESP",hex:"0x0304",dir:"S→C",kind:"应答",h:"on_friend_add",at:"src/server.c:704",
+ tags:[["0x01","u16","RC"]],
+ note:"应答只代表“申请已提交”，不代表对方同意——同意由 0x0305 → 0x0306 → 0x0310 驱动。"},
+FADD_NOTIFY:{n:"CMD_FRIEND_ADD_NOTIFY",hex:"0x0305",dir:"S→C",kind:"推送",h:"send_friend_add_notify",at:"src/server.c:423",
+ tags:[["0x01","u64","from_uid"],["0x02","str","申请人账号"],["0x03","str","申请人昵称"],["0x04","str","verify_msg 附言"],["0x05","u64","request_id"],["0x06","u64","created_ms"]],
+ store:[["store_user_by_id","SELECT … FROM v2_user WHERE user_id=?（取申请人展示信息）","src/store_mysql.c:735"]],
+ note:"只推给被申请人且要求其在线。登录时会把待处理单逐条补推（src/server.c:572-618，上限 FRIEND_REQ_CAP 256）。"},
+FRESULT_REQ:{n:"CMD_FRIEND_ADD_RESULT",hex:"0x0306",dir:"C→S",kind:"请求",resp:"FRESULT_RESP",h:"on_friend_add_result",at:"src/server.c:754",
+ tags:[["0x01","u64","request_id"],["0x02","u8","accept：1 同意 / 0 拒绝"]],
+ gates:["request_id 或 accept 非法","req 查不到 / req.to_uid != 我 / req.state != 0（已被处理过）","同意后双向插入失败"],
+ err:[["RC_BAD_PARAM","参数错误或该单不属于我/已处理","src/server.c:761"],["RC_NO_PERMISSION","存储层二次校验 to != uid","src/store_mysql.c:1158"],["RC_NO_USER","STORE_INVALID_MEMBER 映射","src/server.c:779"],["RC_BUSY","存储错误","src/server.c:766"]],
+ store:[["store_friend_accept","UPDATE v2_friend_request SET state=1 WHERE request_id=? AND to_uid=? AND state=0 → friend_insert_pair 双向插入 v2_friend 两行","src/store_mysql.c:1121"],["store_friend_reject","UPDATE … SET state=2 WHERE request_id=? AND to_uid=? AND state=0","src/store_mysql.c:1245"]],
+ note:"state=0 写在 WHERE 里，所以并发重复处理只有一次生效。同意后给双方 broadcast_status、给申请人推 NOTICE。"},
+FRESULT_RESP:{n:"CMD_FRIEND_ADD_RESULT_RESP",hex:"0x0310",dir:"S→C",kind:"应答",at:"src/server.c:763",
+ tags:[["0x01","u16","RC"]]},
+FDEL_REQ:{n:"CMD_FRIEND_DEL_REQ",hex:"0x0307",dir:"C→S",kind:"请求",resp:"FDEL_RESP",h:"on_friend_del",at:"src/server.c:804",
+ tags:[["0x01","u64","target uid"]],
+ err:[["RC_BAD_PARAM","缺失或为 0","src/server.c:808"],["RC_NOT_FRIEND","本来就不是好友","src/server.c:813"],["RC_BUSY","存储错误","src/server.c:813"]],
+ store:[["store_friend_del","DELETE FROM v2_friend WHERE (user_id=? AND peer_id=?) OR (user_id=? AND peer_id=?) —— 一次删双向","src/store_mysql.c:924"]],
+ note:"删除不会撤销已有的 v2_message / v2_offline 行，历史消息仍可被离线同步拉到。"},
+FDEL_RESP:{n:"CMD_FRIEND_DEL_RESP",hex:"0x0308",dir:"S→C",kind:"应答",at:"src/server.c:767",
+ tags:[["0x01","u16","RC"]]},
+FALIAS_REQ:{n:"CMD_FRIEND_ALIAS_SET_REQ",hex:"0x0309",dir:"C→S",kind:"请求",resp:"FALIAS_RESP",h:"on_friend_alias",at:"src/server.c:833",
+ tags:[["0x01","u64","target uid"],["0x02","str","alias ≤64"]],
+ err:[["RC_BAD_PARAM","参数非法","src/server.c:839"],["RC_NOT_FRIEND","非好友不能设备注","src/server.c:845"]],
+ store:[["store_friend_set_alias","UPDATE v2_friend SET alias=? WHERE user_id=? AND peer_id=? —— 只改自己那一行","src/store_mysql.c:943"]],
+ note:"因为好友关系是单向两行，备注天然互不可见。"},
+FALIAS_RESP:{n:"CMD_FRIEND_ALIAS_SET_RESP",hex:"0x030A",dir:"S→C",kind:"应答",at:"src/server.c:835",
+ tags:[["0x01","u16","RC"]]},
+FSTATUS_REQ:{n:"CMD_FRIEND_STATUS_REQ",hex:"0x030C",dir:"C→S",kind:"请求",resp:"FSTATUS_RESP",h:"on_friend_status",at:"src/server.c:853",
+ tags:[["0x01","u64","target uid"]],
+ err:[["RC_BAD_PARAM","缺失/为 0","src/server.c:857"],["RC_NOT_FRIEND","非好友","src/server.c:863"],["RC_BUSY","存储错误","src/server.c:863"]],
+ note:"点查单个好友状态；批量靠 0x0301 列表。"},
+FSTATUS_RESP:{n:"CMD_FRIEND_STATUS_RESP",hex:"0x030D",dir:"S→C",kind:"应答",at:"src/server.c:857",
+ tags:[["0x01","u16","RC"],["0x02","u64","target"],["0x03","u8","status"],["0x04","u64","last_login"]]},
+FSTATUS_NOTIFY:{n:"CMD_FRIEND_STATUS_NOTIFY",hex:"0x030B",dir:"S→C",kind:"推送",h:"broadcast_status",at:"src/server.c:178",
+ tags:[["0x01","u64","uid 变动的用户"],["0x02","u8","status 新状态"],["0x03","u64","ts 时间戳"]],
+ store:[["store_friend_peers","SELECT peer_id FROM v2_friend WHERE user_id=? LIMIT ?（FRIEND_CAP 1024）","src/store_mysql.c:996"]],
+ note:"触发点：登录改状态、登出/断线置 ST_OFFLINE、同意后双方刷新。Linux 端收到 0x030B 只改内存里那一行的 status 再整表重画（handle_friend_status，src/client_gtk.c:3072-3085），不打断在途翻页——列表是内存表的重绘，不是重新拉取。"},
+
+/* ---------------- 0x04xx 群组 ---------------- */
+GCREATE_REQ:{n:"CMD_GROUP_CREATE_REQ",hex:"0x0401",dir:"C→S",kind:"请求",resp:"GCREATE_RESP",h:"on_group_create",at:"src/server.c:880",
+ tags:[["0x01","str","群名"],["0x02","list&lt;u64&gt;","初始成员 uid（与 0x03 二选一）"],["0x03","list&lt;str&gt;","初始成员账号（与 0x02 二选一）"]],
+ gates:["群名缺失/过长","成员列表解析上限 CCP_MAX_GROUP_SIZE-1 = 511","store_group_create 内部：去重后 ≥512 → STORE_INVALID_MEMBER；有用户不存在；初始成员有人不是群主好友 → STORE_NOT_FRIEND"],
+ err:[["RC_BAD_PARAM","参数非法","src/server.c:890"],["RC_NO_GROUP","群不存在（映射）","src/server.c:312"],["RC_NO_PERMISSION","权限","src/server.c:313"],["RC_GROUP_MEMBER_INVALID","成员非法/超容量","src/server.c:899"],["RC_NOT_FRIEND","初始成员不是群主好友","src/server.c:315"],["RC_BUSY","存储错误","src/server.c:899"]],
+ store:[["store_group_create","INSERT INTO v2_group(group_name,owner_uid,member_count,deleted,created_ms) + INSERT INTO v2_group_member(group_id,user_id,role,join_ms)，群主 role=0、其余 role=2，整笔事务","src/store_mysql.c:1510"]],
+ note:"建群没有前置角色要求（谁都能建），但初始成员必须全是建群者的好友——全项目唯一的关系传递约束。"},
+GCREATE_RESP:{n:"CMD_GROUP_CREATE_RESP",hex:"0x0402",dir:"S→C",kind:"应答",at:"src/server.c:905",
+ tags:[["0x01","u16","RC"],["0x02","u64","group_id"]]},
+GRENAME_REQ:{n:"CMD_GROUP_RENAME_REQ",hex:"0x0403",dir:"C→S",kind:"请求",resp:"GRENAME_RESP",h:"on_group_rename",at:"src/server.c:925",
+ tags:[["0x01","u64","gid"],["0x02","str","新群名"]],
+ gates:["group_has_permission：op == owner_uid 直接放行，否则必须 role == ROLE_ADMIN","群不存在或 deleted=1"],
+ err:[["RC_BAD_PARAM","参数非法","src/server.c:931"],["RC_NO_PERMISSION","非群主/管理员","src/store_mysql.c:1556"],["RC_NO_GROUP","群不存在","src/server.c:312"]],
+ store:[["store_group_rename","UPDATE v2_group SET group_name=? WHERE group_id=? AND deleted=0 …；回填 notify 成员列表","src/store_mysql.c:1536"]]},
+GRENAME_RESP:{n:"CMD_GROUP_RENAME_RESP",hex:"0x0404",dir:"S→C",kind:"应答",at:"src/server.c:926",
+ tags:[["0x01","u16","RC"]]},
+GDISBAND_REQ:{n:"CMD_GROUP_DISBAND_REQ",hex:"0x0405",dir:"C→S",kind:"请求",resp:"GDISBAND_RESP",h:"on_group_disband",at:"src/server.c:944",
+ tags:[["0x01","u64","gid"]],
+ err:[["RC_NO_PERMISSION","非群主/管理员","src/store_mysql.c:1610"],["RC_BAD_PARAM","gid 缺失","src/server.c:948"],["RC_NO_GROUP","群不存在","src/server.c:312"]],
+ store:[["store_group_disband","UPDATE v2_group SET deleted=1 WHERE group_id=? … —— 保留档案行，成员行不动","src/store_mysql.c:1614"]],
+ note:"解散是软删除：所有查询带 g.deleted=0，群“消失”但历史 v2_message / v2_group_event 仍在。"},
+GDISBAND_RESP:{n:"CMD_GROUP_DISBAND_RESP",hex:"0x0406",dir:"S→C",kind:"应答",at:"src/server.c:944",
+ tags:[["0x01","u16","RC"]]},
+GINVITE_REQ:{n:"CMD_GROUP_INVITE_REQ",hex:"0x0407",dir:"C→S",kind:"请求",resp:"GINVITE_RESP",h:"on_group_invite",at:"src/server.c:961",
+ tags:[["0x01","u64","gid"],["0x02","list&lt;u64&gt;","被邀请 uid"],["0x03","list&lt;str&gt;","被邀请账号（与 0x02 二选一）"],["0x04","str","verify 附言"]],
+ gates:["去重、剔除已在群内的人","操作者须群主/管理员","need_count ≥512 非法","current_count + need_count > CCP_MAX_GROUP_SIZE","有用户不存在","有人不是群主好友 → STORE_NOT_FRIEND"],
+ err:[["RC_NO_PERMISSION","src/server.c:313"],["RC_GROUP_MEMBER_INVALID","超容量或用户不存在","src/server.c:983"],["RC_NOT_FRIEND","非群主好友","src/store_mysql.c:1878"],["RC_NO_GROUP","群不存在","src/server.c:312"],["RC_BUSY","存储错误","src/server.c:983"]],
+ store:[["store_group_invite_create","INSERT INTO v2_group_invite(group_id,from_uid,to_uid,verify_msg,state,created_ms) VALUES(?,?,?,?,0,?) —— 只生成待同意单，绝不写成员表。注意它与 v2_friend_request 不同：表上只有普通索引、没有 UNIQUE(group_id,to_uid)，逐行 INSERT（src/store_mysql.c:1728-1732）也<b>没有先查后复用</b>，所以同一个人被重复邀请会各留一行 state=0","src/store_mysql.c:1715"]],
+ note:"应答 tag 0x04=1 表示“人人已在群内”，此时没有产生任何邀请。"},
+GINVITE_RESP:{n:"CMD_GROUP_INVITE_RESP",hex:"0x0408",dir:"S→C",kind:"应答",at:"src/server.c:965",
+ tags:[["0x01","u16","RC"],["0x02","u64","gid"],["0x03","u16","ninv 实际生成的邀请数"],["0x04","u8","all_in 是否人人已在群内"]]},
+GINVITE_NOTIFY:{n:"CMD_GROUP_INVITE_NOTIFY",hex:"0x0412",dir:"S→C",kind:"推送",h:"send_group_invite_notify",at:"src/server.c:440",
+ tags:[["0x01","u64","invite_id"],["0x02","u64","group_id"],["0x03","str","group_name"],["0x04","u64","from_uid"],["0x05","str","from_account"],["0x06","str","from_nickname"],["0x07","str","verify_msg"],["0x08","u64","created_ms"]],
+ note:"只推给被邀请人本人且在线；离线的人下次登录时由 store_group_invite_pending 逐条补推（src/server.c:580-626，上限 GROUP_INVITE_CAP=512）。"},
+GINVRESULT_REQ:{n:"CMD_GROUP_INVITE_RESULT",hex:"0x0413",dir:"C→S",kind:"请求",resp:"GINVRESULT_RESP",h:"on_group_invite_result",at:"src/server.c:1011",
+ tags:[["0x01","u64","invite_id"],["0x02","u8","accept"]],
+ gates:["rec.to_uid != 操作者 → STORE_NO_PERMISSION（必须本人）","state != 0（已处理）→ 返回 1 走 RC_BAD_PARAM","current_count + 1 > 512 → STORE_INVALID_MEMBER","挂起期间被群主删好友 → 再校验 friend_subset_exists → STORE_NOT_FRIEND"],
+ err:[["RC_BAD_PARAM","邀请不存在或已被处理","src/server.c:1018"],["RC_NO_PERMISSION","不是本人","src/store_mysql.c:1997"],["RC_GROUP_MEMBER_INVALID","超容量","src/store_mysql.c:2031"],["RC_NOT_FRIEND","好友关系已断","src/store_mysql.c:2055"],["RC_NO_GROUP","群已解散","src/server.c:312"]],
+ store:[["store_group_invite_accept","SELECT … FOR UPDATE 锁单（:1978）→ 只有 to_uid 本人（:1995）→ group_invite_mark(state=1)（:2057）→ INSERT INTO v2_group_member(role=2) → group_update_count","src/store_mysql.c:1951"],["store_group_invite_reject","UPDATE … SET state=2 WHERE invite_id=? AND to_uid=? AND state=0","src/store_mysql.c:2082"]],
+ note:"全项目最绕的一条链：邀请 → 本人同意 → 二次校验容量与好友关系 → 写成员表 → 同步计数 → GE_JOIN 广播全群。"},
+GINVRESULT_RESP:{n:"CMD_GROUP_INVITE_RESULT_RESP",hex:"0x0414",dir:"S→C",kind:"应答",at:"src/server.c:1024",
+ tags:[["0x01","u16","RC"],["0x02","u64","group_id"],["0x03","u64","invite_id"],["0x04","u8","accept 回显"]]},
+GKICK_REQ:{n:"CMD_GROUP_KICK_REQ",hex:"0x0409",dir:"C→S",kind:"请求",resp:"GKICK_RESP",h:"on_group_kick",at:"src/server.c:1056",
+ tags:[["0x01","u64","gid"],["0x02","list&lt;u64&gt;","目标 uid"],["0x03","list&lt;str&gt;","目标账号"]],
+ gates:["操作者须群主/管理员","目标 == owner_uid → STORE_INVALID_MEMBER（不能踢群主）","目标不在群内 → STORE_INVALID_MEMBER"],
+ err:[["RC_BAD_PARAM","参数非法","src/server.c:1066"],["RC_NO_PERMISSION","非群主/管理员","src/store_mysql.c:2177"],["RC_GROUP_MEMBER_INVALID","踢群主/不在群内","src/store_mysql.c:2186-2193"],["RC_NO_GROUP","群不存在","src/server.c:312"]],
+ store:[["store_group_kick","去重（:2231）→ 锁群与权限（:2243-2250-2177）→ DELETE FROM v2_group_member WHERE group_id=… AND user_id IN(…)（:1385）→ group_update_count；顺手 group_invite_cancel 把被踢人尚未处理的邀请作废（:1737）","src/store_mysql.c:2139"]]},
+GKICK_RESP:{n:"CMD_GROUP_KICK_RESP",hex:"0x040A",dir:"S→C",kind:"应答",at:"src/server.c:1074",
+ tags:[["0x01","u16","RC"]]},
+GLEAVE_REQ:{n:"CMD_GROUP_LEAVE_REQ",hex:"0x040B",dir:"C→S",kind:"请求",resp:"GLEAVE_RESP",h:"on_group_leave",at:"src/server.c:1092",
+ tags:[["0x01","u64","gid"]],
+ gates:["uid == owner_uid → STORE_NO_PERMISSION（群主不能退群，代码中也无转让功能）"],
+ err:[["RC_NO_PERMISSION","群主不能退","src/store_mysql.c:2254"],["RC_BAD_PARAM","gid 缺失","src/server.c:1096"],["RC_NO_GROUP","群不存在","src/server.c:312"]],
+ store:[["store_group_leave","DELETE FROM v2_group_member WHERE group_id=? AND user_id=? → group_update_count","src/store_mysql.c:2234"]]},
+GLEAVE_RESP:{n:"CMD_GROUP_LEAVE_RESP",hex:"0x040C",dir:"S→C",kind:"应答",at:"src/server.c:1092",
+ tags:[["0x01","u16","RC"]]},
+GLIST_REQ:{n:"CMD_GROUP_LIST_REQ",hex:"0x040D",dir:"C→S",kind:"请求",resp:"GLIST_RESP",h:"on_group_list",at:"src/server.c:1109",
+ tags:[["0x01","u32","offset"]],
+ err:[["RC_BUSY","存储错误或编码失败","src/server.c:1115"]],
+ store:[["store_group_list_of","SELECT g.group_id,g.group_name,g.member_count,m.role FROM v2_group_member m JOIN v2_group g ON g.group_id=m.group_id WHERE m.user_id=? AND g.deleted=0 ORDER BY g.group_id LIMIT ?","src/store_mysql.c:2366"]]},
+GLIST_RESP:{n:"CMD_GROUP_LIST_RESP",hex:"0x040E",dir:"S→C",kind:"应答",at:"src/server.c:1111",
+ tags:[["0x01","u16","RC"],["0x02","list&lt;group_item&gt;","本页群"],["0x03","u8","has_more"],["0x04","u32","next_offset"]]},
+GINFO_REQ:{n:"CMD_GROUP_INFO_REQ",hex:"0x040F",dir:"C→S",kind:"请求",resp:"GINFO_RESP",h:"on_group_info",at:"src/server.c:1144",
+ tags:[["0x01","u64","gid"],["0x02","u32","offset 成员分页偏移"]],
+ gates:["群不存在 → RC_NO_GROUP","store_group_member_role(gid, 我) &lt; 0 → RC_NO_PERMISSION（非成员看不到成员表）","成员列表读取失败"],
+ err:[["RC_NO_GROUP","src/server.c:1155"],["RC_NO_PERMISSION","非成员","src/server.c:1159"],["RC_BUSY","成员读取失败","src/server.c:1155"]],
+ store:[["store_group_get","SELECT … FROM v2_group WHERE group_id=? AND deleted=0","src/store_mysql.c:2291"],["store_group_members","SELECT m.user_id,m.role FROM v2_group_member m JOIN v2_group g … WHERE g.deleted=0 ORDER BY m.user_id LIMIT ?","src/store_mysql.c:2342"]]},
+GINFO_RESP:{n:"CMD_GROUP_INFO_RESP",hex:"0x0410",dir:"S→C",kind:"应答",at:"src/server.c:1161",
+ tags:[["0x01","u16","RC"],["0x02","str","群名"],["0x03","u64","owner_uid"],["0x04","list&lt;member_item&gt;","本页成员"],["0x05","u8","has_more"],["0x06","u64","next_offset"],["0x07","u32","成员总数"]],
+ note:"被跳过的无效成员不占页位；join_time 恒为 0（src/server.c:1176），未取 v2_group_member.join_ms。"},
+GEVENT_NOTIFY:{n:"CMD_GROUP_EVENT_NOTIFY",hex:"0x0411",dir:"S→C",kind:"推送",h:"group_event_notify",at:"src/server.c:327",
+ tags:[["0x01","u64","gid"],["0x02","u8","event：GE_JOIN=1/LEAVE=2/KICK=3/RENAME=4/DISBAND=5"],["0x03","u64","operator uid"],["0x04","list&lt;u64&gt;","targets 受影响成员"],["0x05","str","new_name（改名时携带）"],["0x06","u64","ts"]],
+ note:"收件人 = notify[] ∪ targets[] 中未包含者（src/server.c:352），即被踢的人也必须收到自己被踢。事件同时写 v2_group_event 留痕。"},
+
+/* ---------------- 0x05xx / 0x02xx 消息 ---------------- */
+P2P_SEND:{n:"CMD_P2P_CHAT_SEND",hex:"0x0501",dir:"C→S",kind:"请求",resp:"P2P_ACK",h:"on_p2p_send",at:"src/server.c:1248",
+ tags:[["0x02","u64","conv_id = 对方 uid"],["0x03","u8","msg_type MT_*，须 1..4"],["0x04","bytes","content 1..8192 字节"],["0x06","u64","client_msg_no 幂等号，非 0（客户端 random_u64）"]],
+ gates:["必填 tag 缺失/类型越界/正文长度越界/cmno=0","store_friend_exists 非好友","store_msg_deliver 返回非法值"],
+ err:[["RC_BAD_PARAM","参数非法；幂等冲突 STORE_IDEM_CONFLICT 也被翻译为此码","src/server.c:1260"],["RC_NOT_FRIEND","非好友","src/server.c:1266"],["RC_NO_USER","chat_deliver_rc 对单聊的映射","src/server.c:1288"],["RC_BUSY","存储错误","src/server.c:1266"]],
+ store:[["store_msg_deliver","事务：INSERT INTO v2_message(conv_type,conv_id,from_uid,msg_type,content,client_msg_no,send_ms) → 二次 SELECT 防竞态 → 批量 INSERT INTO v2_offline(user_id,msg_id,expire_ms)","src/store_mysql.c:2507"]],
+ note:"无论对方在不在线，流程都一样：先落库 + 写离线行，再试投。不在线只是额外补一条 NOTICE 提示——这就是“离线消息”没有独立分支的原因。"},
+P2P_ACK:{n:"CMD_P2P_CHAT_ACK",hex:"0x0502",dir:"S→C",kind:"应答",h:"chat_ack",at:"src/server.c:1228",
+ tags:[["0x01","u16","RC"],["0x02","u64","msg_id（失败时为 0）"],["0x03","u64","服务端 now_ms()"]],
+ note:"发送方不等 ACK 也不等 deliver 回环：send_current 发完帧就立刻把这条消息画进会话（outgoing=1），ACK 只用来报失败（src/client_gtk.c:3805 与 :3123）。"},
+CHAT_DELIVER:{n:"CMD_CHAT_DELIVER",hex:"0x0503",dir:"S→C",kind:"推送",h:"deliver_chat",at:"src/server.c:1204",
+ tags:[["0x01","list&lt;msg_item&gt;","固定 1 条消息"],["0x02","u64","server_time"]],
+ note:"群聊时一条消息写多行离线表，但推送是逐人逐帧。"},
+RECV_ACK:{n:"CMD_CHAT_RECV_ACK",hex:"0x0504",dir:"C→S",kind:"确认（无应答）",h:"on_offline_ack",at:"src/server.c:646",
+ tags:[["0x01","u64","msg_id"]],
+ store:[["store_offline_ack","DELETE FROM v2_offline WHERE user_id=? AND msg_id=?（affected=0 → STORE_NOT_FOUND，仅 LOGW，重复确认被容忍）","src/store_mysql.c:2654"]],
+ note:"只有本地成功收下（session_add_line 拿到了会话槽）才发；行渲染失败就不确认，留待下次同步重发（src/client_gtk.c:2350-2367）。这就是至少一次投递 + 幂等落库。"},
+GROUP_SEND:{n:"CMD_GROUP_CHAT_SEND",hex:"0x0505",dir:"C→S",kind:"请求",resp:"GROUP_ACK",h:"on_group_send",at:"src/server.c:1296",
+ tags:[["0x02","u64","conv_id = gid"],["0x03","u8","msg_type"],["0x04","bytes","content"],["0x06","u64","client_msg_no"]],
+ gates:["群不存在","store_group_member_role 非成员 → RC_NO_PERMISSION","成员列表一次取满 512，读取失败"],
+ err:[["RC_NO_GROUP","群不存在","src/server.c:1314"],["RC_NO_PERMISSION","非群成员","src/server.c:1318"],["RC_BUSY","成员读取失败/存储错误","src/server.c:1314"]],
+ store:[["store_group_members","取全体成员 uid，剔除发送者构造 recipients","src/store_mysql.c:2342"],["store_msg_deliver","一次事务：1 行 v2_message + N 行 v2_offline","src/store_mysql.c:2507"]],
+ note:"recipients 是发消息时刻的成员快照：投递后才加入的成员拿不到这条历史消息（没有按群回溯的补投）。"},
+GROUP_ACK:{n:"CMD_GROUP_CHAT_ACK",hex:"0x0506",dir:"S→C",kind:"应答",h:"chat_ack",at:"src/server.c:1228",
+ tags:[["0x01","u16","RC"],["0x02","u64","msg_id"],["0x03","u64","now_ms"]]},
+GROUP_DELIVER:{n:"CMD_GROUP_CHAT_DELIVER",hex:"0x0507",dir:"S→C",kind:"推送",h:"deliver_chat",at:"src/server.c:1204",
+ tags:[["0x01","list&lt;msg_item&gt;","固定 1 条"],["0x02","u64","server_time"]]},
+OFFLINE_REQ:{n:"CMD_OFFLINE_SYNC_REQ",hex:"0x0201",dir:"C→S",kind:"请求",resp:"OFFLINE_RESP",h:"on_offline_sync",at:"src/server.c:599",
+ tags:[["0x01","u64","after 游标（上一页最后一条 msg_id，首次传 0）"],["0x02","u16","limit 每页条数，客户端固定 50"]],
+ gates:["limit 为 0 或 >MAX_BATCH(50)","cursor 缺失","store_offline_fetch 失败","整页编码超 LIST_PAGE_BUDGET"],
+ err:[["RC_BAD_PARAM","游标或 limit 非法","src/server.c:606"],["RC_BUSY","存储错误或编码失败","src/server.c:613"]],
+ store:[["store_offline_fetch","SELECT m.* FROM v2_offline o JOIN v2_message m ON m.msg_id=o.msg_id WHERE o.user_id=? AND o.msg_id>? AND o.expire_ms>? ORDER BY o.msg_id LIMIT ?（多取 1 行推导 has_more）","src/store_mysql.c:2612"]]},
+OFFLINE_RESP:{n:"CMD_OFFLINE_SYNC_RESP",hex:"0x0202",dir:"S→C",kind:"应答",h:"on_offline_sync",at:"src/server.c:611",
+ tags:[["0x01","u16","RC"],["0x02","list&lt;msg_item&gt;","本页消息"],["0x03","u8","has_more = 本页因预算截断 或 存储层多取到的那行存在"],["0x04","u64","next_offset 本页最后一条 msg_id（空页原样回传游标）"],["0x05","u64","server now_ms()"]],
+ note:"Linux 端的续拉条件是 has_more==1（src/client_gtk.c:3142-3145）；next_cursor 原样写回 g_offline_cursor，服务端若给 0 就会从头重投，靠 msg_id 去重兜住，不会无限追加。"},
+OFFLINE_ACK:{n:"CMD_OFFLINE_ACK",hex:"0x0203",dir:"C→S",kind:"确认（无应答）",h:"on_offline_ack",at:"src/server.c:646",
+ tags:[["0x01","u64","msg_id"]],
+ note:"服务端已实现并挂进分发（src/server.c:2192），但客户端从不发这个命令——离线消息的确认复用 0x0504。属于协议预留位。"},
+
+/* ---------------- 0x06xx 文件 ---------------- */
+FILE_OFFER_REQ:{n:"CMD_FILE_OFFER_REQ",hex:"0x0601",dir:"C→S",kind:"请求",resp:"FILE_OFFER_RESP",h:"on_file_offer",at:"src/server.c:1517",
+ tags:[["0x01","u64","接收方 to_uid"],["0x02","str","文件名"],["0x03","u64","文件总大小"],["0x04","bytes(32)","发送方本地算出的 SHA-256"],["0x05","u8","mode，缺省 FM_RELAY=1"]],
+ gates:["参数不完整 / digest 长度不是 32","size > 100 MiB","双方不是好友","接收方待处理文件数 ≥ CCP_MAX_FILE_ITEMS(64)","缓存路径生成失败 / 建记录失败 / 空文件创建失败"],
+ err:[["RC_BAD_PARAM","参数非法","src/server.c:1557"],["RC_FILE_TOO_LARGE","超过 100 MiB","src/server.c:1561"],["RC_NOT_FRIEND","非好友","src/server.c:1575"],["RC_BUSY","存储错误 / 对方待处理队列满","src/server.c:1575"],["RC_FILE_STORAGE","无法创建缓存文件","src/server.c:1601"]],
+ store:[["store_file_create","INSERT INTO v2_file(from_uid,to_uid,file_name,file_size,file_digest,mode,state,upload_offset,download_offset,storage_path,expire_ms,created_ms) —— state=FS_UPLOADING，两个 offset=0，expire=now+24h","src/store_mysql.c:2733"]],
+ note:"服务端用 random_u64() 生成不可预测的落盘名 upload_%016llx.bin，路径只写进 v2_file.storage_path，客户端永远拿不到。"},
+FILE_OFFER_RESP:{n:"CMD_FILE_OFFER_RESP",hex:"0x0602",dir:"S→C",kind:"应答",h:"on_file_offer",at:"src/server.c:1517",
+ tags:[["0x01","u16","RC"],["0x02","u64","file_id"],["0x03","u8","mode"],["0x04","u64","expire_ms"]],
+ note:"file_id 是客户端后续所有帧（data / complete / abort / resume）的定位键，存在 file_t.fid。"},
+FILE_OFFER_NOTIFY:{n:"CMD_FILE_OFFER_NOTIFY",hex:"0x0603",dir:"S→C",kind:"推送",h:"send_file_summary",at:"src/server.c:1390",
+ tags:[["0x01","list&lt;file_item&gt;","固定 1 条文件记录"],["0x02","u64","server now_ms()"]],
+ note:"两次推送时机：offer 成功后（告诉接收方有人发文件）与 complete 校验通过后（state 变 FS_READY，提示可以下载）。"},
+FILE_ACCEPT_REQ:{n:"CMD_FILE_ACCEPT_REQ",hex:"0x0604",dir:"C→S",kind:"请求",resp:"FILE_ACCEPT_RESP",h:"on_file_accept",at:"src/server.c:1664",
+ tags:[["0x01","u64","file_id"],["0x02","u8","accept：1 接受 / 0 拒绝"]],
+ gates:["accept 不是 0/1","记录不存在 / to_uid != 我 / 已完成或已中止","拒绝时写状态失败"],
+ err:[["RC_BAD_PARAM","参数非法","src/server.c:1672"],["RC_NO_FILE","不属于我或已结束","src/server.c:1677"],["RC_BUSY","存储错误","src/server.c:1677"],["RC_FILE_REJECTED","对方拒绝——发给发送方","src/server.c:1715"]],
+ store:[["store_file_set_state","拒绝时 UPDATE v2_file SET state=FS_ABORTED 并 remove(storage_path) + 清下载槽","src/store_mysql.c:2857"]],
+ note:"接受时服务端连发两个 0x060B：给接收方是应答（复用请求 seq），给发送方是推送（用 next_seq()）。后者在客户端走“按 fid 匹配”的非请求分支 handle_unsolicited_response。"},
+FILE_ACCEPT_RESP:{n:"CMD_FILE_ACCEPT_RESP",hex:"0x060B",dir:"S→C",kind:"应答 / 推送",h:"send_file_accept_resp",at:"src/server.c:1637",
+ tags:[["0x01","u16","RC"],["0x02","u64","file_id"]]},
+FILE_DATA:{n:"CMD_FILE_DATA",hex:"0x0605",dir:"双向",kind:"数据帧",h:"on_file_data / handle_file_data",at:"src/server.c:1740",
+ tags:[["0x01","u64","file_id"],["0x02","u8","direction：FD_UPLOAD=1 / FD_DOWNLOAD=2"],["0x03","u64","offset 本块起始字节偏移"],["0x04","u8","last：1 表示这是末块"],["0x05","bytes","data 本块数据，≤60000"]],
+ gates:["记录不存在","方向/归属不匹配（上传须 from_uid==我 且 FS_UPLOADING；下载须 to_uid==我）","expire_ms 已过","块长 > CCP_CHUNK_SIZE","offset 不等于对端记录的 upload_offset / download_offset","offset 越过 size 或本块写超界","last 位与是否末块不一致","落盘 fwrite/fflush/fclose 失败","进度落库失败"],
+ err:[["RC_NO_FILE","方向/归属/状态/过期不符","src/server.c:1755"],["RC_FILE_OFFSET","偏移不连续或 last 位矛盾","src/server.c:1760"],["RC_FILE_STORAGE","服务端读写缓存失败","src/server.c:1770"],["RC_BUSY","进度落库失败","src/server.c:1787"]],
+ store:[["store_file_set_upload","UPDATE v2_file SET upload_offset=?,state=?,expire_ms=now+24h WHERE file_id=?","src/store_mysql.c:2845"],["store_file_set_download","同上，改 download_offset","src/store_mysql.c:2851"]],
+ note:"全协议唯一的数据帧，也是唯一带大块 bytes tag 的。除 offset/last 外没有块序号——顺序完全靠 offset 必须相等这一条硬约束保证，这就是窗口=1 的停等实现。"},
+FILE_DATA_ACK:{n:"CMD_FILE_DATA_ACK",hex:"0x0606",dir:"双向",kind:"确认",h:"send_file_data_ack / on_file_data_ack",at:"src/server.c:1725",
+ tags:[["0x01","u64","file_id"],["0x02","u8","direction"],["0x03","u64","offset 已确认到的字节位置（= 下一块起点）"],["0x04","u16","window，恒为 CCP_WINDOW_DEF=1"],["0x05","u16","RC"]],
+ gates:["（服务端收下载 ACK）tx 记录不存在 / offset == 上次已确认值（重复确认，忽略）","offset != tx.sent_end 或 &lt;= 库里 download_offset 或 > size"],
+ err:[["RC_FILE_OFFSET","服务端重启丢了内存记录或收到错位确认——回真实进度让接收方重新 resume","src/server.c:1931"],["—（无应答）","进度落库失败 / 记录读不到 / 归属不符 → 直接 return，不回 ACK，靠对端超时重发","src/server.c:1934"]],
+ store:[["store_file_set_download","确认成立才把 offset 落库，随后推下一块或收尾","src/store_mysql.c:2851"]],
+ note:"tag 0x04 window 目前恒为 1，是为将来流水线留的位置。客户端用 ACK 里的 offset 覆盖自己的本地计数——服务端进度是唯一权威。"},
+FILE_COMPLETE:{n:"CMD_FILE_COMPLETE",hex:"0x0607",dir:"C→S",kind:"请求",resp:"FILE_COMPLETE_RESP",h:"on_file_complete",at:"src/server.c:1946",
+ tags:[["0x01","u64","file_id"],["0x02","bytes(32)","发送方声明的摘要（再发一次，防中途替换）"]],
+ gates:["参数缺失 / digest 不是 32 字节","from_uid != 我 或 state != FS_UPLOADING 或 upload_offset != size","重算后三方比对不符"],
+ err:[["RC_NO_FILE","记录不存在或参数非法","src/server.c:1955"],["RC_FILE_NOT_READY","还没传完","src/server.c:1960"],["RC_DIGEST_MISMATCH","重算摘要与声明/入库值不一致","src/server.c:1964"],["RC_BUSY","置 FS_READY 失败","src/server.c:1967"]],
+ store:[["sha256_file","从磁盘重读整个 upload_*.bin，边读边核对总字节数 == file_size，多一个字节都算失败","src/server.c:1441"],["store_file_set_state","UPDATE v2_file SET state=FS_READY（失败路径置 FS_ABORTED）","src/store_mysql.c:2857"]],
+ note:"三方比对：重算值 == 声明值 == offer 时入库值，任一不等即 abort_file + 删缓存。校验通过前接收方绝对拿不到 FS_READY。"},
+FILE_COMPLETE_RESP:{n:"CMD_FILE_COMPLETE_RESP",hex:"0x060C",dir:"S→C",kind:"应答 / 推送",h:"on_file_complete / file_download_complete",at:"src/server.c:1806",
+ tags:[["0x01","u16","RC"],["0x02","u64","file_id"],["0x03","bytes(32)","服务端重算出的摘要"],["0x04","u8","state（仅上传完成路径携带）"]],
+ note:"下载收尾时服务端也用这个命令（只带前三个 tag）发给接收方，代表“服务端已确认完成”。它与接收方本地摘要校验结果共同决定 RFS_DONE。"},
+FILE_ABORT:{n:"CMD_FILE_ABORT",hex:"0x0608",dir:"双向",kind:"通知（无应答）",h:"on_file_abort / send_file_abort",at:"src/server.c:1473",
+ tags:[["0x01","u64","file_id"],["0x02","u16","reason：FA_USER=1 用户操作 / FA_DIGEST=2 校验失败 / FA_STORAGE=3 存储失败 / FA_TIMEOUT=4 过期"]],
+ store:[["abort_file","store_file_set_state(FS_ABORTED) + remove(storage_path) + 遍历清 g_downloads 槽 + file_abort_notify","src/server.c:1507"]],
+ note:"both 参数决定是否连发起方也通知——校验失败、存储失败、过期这三种并非用户主动发起，双方都要收到。"},
+FILE_RESUME_REQ:{n:"CMD_FILE_RESUME_REQ",hex:"0x0609",dir:"C→S",kind:"请求",resp:"FILE_RESUME_RESP",h:"on_file_resume",at:"src/server.c:2017",
+ tags:[["0x01","u64","file_id"],["0x02","u8","direction：FD_UPLOAD 断线后确认续传点 / FD_DOWNLOAD 开始或恢复下载"],["0x03","str","本地保存路径（仅下载）"],["0x04","u64","local_have 本地已落盘字节数（仅下载，可缺省）"]],
+ gates:["记录不存在","上传方向要求 from_uid==我 且 FS_UPLOADING","下载方向要求 to_uid==我 且 READY/DOWNLOADING、路径非空、local_have ≤ size"],
+ err:[["RC_NO_FILE","归属/状态不符","src/server.c:2026"],["RC_FILE_NOT_READY","还在上传中就想下载","src/server.c:2051"],["RC_BAD_PARAM","local_have 越界或方向非法","src/server.c:2038"],["RC_BUSY","回退进度或置状态失败","src/server.c:2086"]],
+ store:[["store_file_set_download","只有接收方明确声明得比库里短时才回退 download_offset；未携带 0x04 视为不声明，按服务端记录续传","src/server.c:2038"]],
+ note:"这个不对称是刻意的：宁可多传重盖，也不能因为客户端谎报而让文件永远续不上。"},
+FILE_RESUME_RESP:{n:"CMD_FILE_RESUME_RESP",hex:"0x060A",dir:"S→C",kind:"应答",h:"on_file_resume",at:"src/server.c:2088",
+ tags:[["0x01","u16","RC"],["0x02","list&lt;file_item&gt;","权威记录（含两个 offset 与 state）"],["0x03","u8","direction"],["0x04","u64","续传起点 offset（按方向取 upload/download）"],["0x05","u16","window=1"],["0x06","u64","server now_ms()"]],
+ note:"下载方向发完应答就立刻 send_file_chunk 推第一块，不再等客户端请求。"},
+FILE_PENDING_REQ:{n:"CMD_FILE_PENDING_REQ",hex:"0x0611",dir:"C→S",kind:"请求",resp:"FILE_PENDING_RESP",h:"on_file_pending",at:"src/server.c:2127",
+ tags:[["—","—","body 为空；服务端忽略 body，只用 conn_t.user_id"]],
+ store:[["store_file_pending","SELECT 全列 FROM v2_file WHERE to_uid=? AND state IN(0,1,2) AND expire_ms>? ORDER BY file_id LIMIT 64","src/store_mysql.c:2870"]],
+ note:"离线期间别人发我的文件的恢复入口，登录后与好友列表、群列表、离线消息一起被拉取（src/client_gtk.c:2496-2504）。"},
+FILE_PENDING_RESP:{n:"CMD_FILE_PENDING_RESP",hex:"0x0612",dir:"S→C",kind:"应答",h:"on_file_pending",at:"src/server.c:2127",
+ tags:[["0x01","u16","RC"],["0x02","list&lt;file_item&gt;","未完成的待处理文件"],["0x03","u64","server now_ms()"]],
+ err:[["RC_BUSY","查询或编码失败","src/server.c:2139"]]},
+FILE_DONE_NOTIFY:{n:"CMD_FILE_DOWNLOAD_DONE_NOTIFY",hex:"0x0613",dir:"S→C",kind:"推送",h:"file_download_complete",at:"src/server.c:1815",
+ tags:[["0x01","u64","file_id"],["0x02","u64","完成时间 now_ms()"]],
+ note:"发文件的人由此知道对方真的拿到了完整文件——此刻缓存已被 remove。"}
+};
+/* ==================================================================
+   第三部分：功能模块 —— 泳道 / 时序步骤 / 状态机
+   step 语法：
+     {phase:"…"}                         阶段分隔条
+     {lane:n, t:"…", d:"…"}              某泳道内的本地动作（不经网络）
+     {a:n, b:n, f:"帧键"}                 一条协议帧，可点开看 TLV/闸门/落库/错误码
+     {a:n, b:n, kind:"db|local|push|resp|req", t:"…", f:"帧键"}
+                                          kind 决定配色；f 决定能否点开
+   ================================================================== */
+const MODULES = [
+/* ---------------- ① 协议底座 ---------------- */
+{id:"base", nav:"① 协议底座", sub:"帧头 · TLV · 连接生命周期",
+ title:"协议底座：一帧怎么诞生、怎么被切出来、怎么被扔掉",
+ lead:"CCP v2 是跑在 TCP 长连接上的自定义二进制协议（默认 9527）。所有语义都装在「14 字节定长头 + TLV body」里；服务端是单线程 select 事件循环，Linux 客户端是 GTK 主线程 + worker 线程，两条线程之间隔着三条无上限的 GAsyncQueue。本页不谈任何功能，只谈这一帧本身。",
+ lanes:[["GTK 主线程","src/client_gtk.c:3268 drain_events，唯一改业务状态的地方"],["worker 线程","src/client_gtk.c:452 worker_main，独占 fd 与文件句柄"],["服务端 server.c","单线程 select 事件循环"],["MySQL","ccp 库 v2_* 十张表"]],
+ overview:[
+  {h:"帧头：14 字节，定长、全大端、无校验和",
+   html:'<div class="bits"><div><u>0-1 · u16</u><s>magic = 0x4350（“CP”）</s></div><div><u>2 · u8</u><s>version = 0x02</s></div><div><u>3 · u8</u><s>flag（保留位）</s></div><div><u>4-5 · u16</u><s>cmd 命令字</s></div><div><u>6-9 · u32</u><s>seq 序号</s></div><div><u>10-13 · u32</u><s>body_len ≤ 1 MiB</s></div></div><pre>偏移   0        2        3       4        6         10        14 .....................\n      +--------+--------+-------+--------+---------+---------+----------------------+\n      │ magic  │version │ flag  │  cmd   │   seq   │body_len │  TLV body …          │\n      │ 0x4350 │ 0x02   │ u8    │ u16    │ u32     │ u32     │ [tag][len:2][val]…   │\n      +--------+--------+-------+--------+---------+---------+----------------------+\n        大端（网络序）。写：ccp_hdr_write src/tlv.c:183   读+校验：ccp_hdr_parse src/tlv.c:194</pre><p class="small">TCP 已经保证可靠与有序，所以协议本身不做 CRC、不做重传——代价见下方「未启用的能力」。</p><table><tr><th>ccp_hdr_parse 返回</th><th>判据</th><th>调用方怎么办</th></tr><tr><td class="hex">-1</td><td>magic ≠ 0x4350</td><td>字节流已不可信 → 立即 drop_conn，不做任何解析</td></tr><tr><td class="hex">-2</td><td>version ≠ 0x02</td><td>同上（本协议只有 v2，没有版本协商）</td></tr><tr><td class="hex">-3</td><td>body_len &gt; CCP_MAX_BODY(1 MiB)</td><td>同上，防内存放大攻击</td></tr><tr><td class="hex">0</td><td>合法</td><td>还要 rxlen ≥ 14+body_len 才算凑齐一整帧（conn_frame_peek，src/net.c:160）</td></tr></table>'},
+  {h:"TLV：三种容器共用一个游标",
+   html:'<pre>普通字段    [tag:1][len:2][value:len]                 tlv_put_raw   src/tlv.c:62\n列表字段    [tag:1][vlen:2][count:2][elem][elem]…      tlv_put_list_hdr src/tlv.c:113\n                                        ↑ vlen 覆盖后面全部字节，count 由 tlv_list_set_count(:125) 回填\nelem        [elen:2][内层 TLV …]                       tlv_elem_begin/end src/tlv.c:341/:313\n                ↑ 元素自己没有 tag，只靠长度切分\n字符串列表  elem 内是 [slen:2][bytes]                   tlv_str_list_get  src/tlv.c 尾部\nu64 列表    elem 内是裸 8 字节                          tlv_list_u64      src/tlv.c 尾部</pre><table><tr><th>读取原语</th><th>行号</th><th>严格到什么程度</th></tr><tr><td class="mono">tlv_next</td><td class="loc">src/tlv.c:169</td><td>游标越界即返回 -1，绝不读越过 body 尾</td></tr><tr><td class="mono">tlv_get_u8 / u16 / u32 / u64</td><td class="loc">src/tlv.c:226 起</td><td>长度必须精确等于 1/2/4/8，多一字节也判 -1（不是截断）</td></tr><tr><td class="mono">tlv_get_str</td><td class="loc">src/tlv.c:275-277</td><td>禁止内嵌 <code>\\0</code>；值长度 ≥ 目标缓冲则返回 -2（截断被当作错误）</td></tr><tr><td class="mono">tlv_get_bytes</td><td class="loc">src/tlv.c:209</td><td>返回的是 body 内部的指针，零拷贝，因此 body 生命周期内不得复用缓冲</td></tr><tr><td class="mono">同名 tag 重复出现</td><td class="loc">src/tlv.c:216</td><td>取第一个命中者，后面的静默忽略——协议没有去重语义</td></tr></table><div class="note"><b>为什么这套 TLV 值得单独讲。</b>len 只有 16 位，所以单个 value ≤ 64 KiB —— 这正是 <code>CCP_CHUNK_SIZE = 60000</code> 的由来：一个文件块塞进 tag 0x05 之后整帧仍在 1 MiB 上限内。协议里几乎所有“奇怪的限制”都是这两条约束（16 位长度 / 1 MiB body）的推论。</div>'},
+  {h:"运行时模型：两端各自怎么跑",
+   html:'<div class="grid3"><div class="card"><h4>服务端</h4><ul class="tight"><li>单线程 <code>select</code>，MAX_CONN=64（src/server.c:45）</li><li>每 200 ms 一轮 tick；每秒扫一次 90 s 空闲超时（src/server.c:2348 / :2416）</li><li>一条命令 = 一个 MySQL 事务，串行执行，因此<b>不存在并发写冲突</b></li><li>发送只入 <code>conn->tx</code>，靠 <code>conn_flush</code> 在非阻塞 socket 上分批挤出</li></ul></div><div class="card"><h4>客户端（Linux）</h4><ul class="tight"><li>GTK 主线程 = 界面 + 状态机 + <code>g_files[]</code> 16 槽，永不碰 socket</li><li><code>worker_main</code> 独占 fd 与文件 IO（src/client_gtk.c:452），一轮末尾睡 20 ms（:526）</li><li>三条 <code>GAsyncQueue</code>：<code>g_outq</code> 发帧、<code>g_ioq</code> 干文件活、<code>g_evq</code> 回事件，<b>全部无上限</b></li><li>应答与推送<b>不分两条路</b>：没有请求槽，全靠 <code>handle_frame</code> 的命令字 switch（src/client_gtk.c:3197）</li></ul></div><div class="card"><h4>可靠性从哪来</h4><ul class="tight"><li>传输层：完全依赖 TCP</li><li>应用层：<b>没有超时重传</b>，只有“落库 + ACK 删除离线行”保证消息不丢</li><li>文件：<code>v2_file</code> 的两个 offset 是唯一权威进度，断线后靠 RESUME 问服务器</li><li>幂等：<code>uk_message_idem(from_uid, client_msg_no)</code></li></ul></div></div>'},
+  {h:"未启用的能力（定义了，但代码里不生效或只走一半）",
+   html:'<table><tr><th>定义</th><th>位置</th><th>实际行为</th></tr><tr><td class="mono">CCP_F_NEED_ACK 0x01</td><td class="loc">include/ccp.h:18</td><td>除 include/ccp.h:179 的字段注释外，全仓库没有任何代码读写这一位；置与不置都不影响处理，应答靠的是命令字成对（*_REQ → *_RESP），不是这个 flag</td></tr><tr><td class="mono">CCP_F_ENCRYPTED 0x02</td><td class="loc">include/ccp.h:19</td><td>服务端 handle_frame 一进门就拒：<code>flag &amp; (ENCRYPTED|FRAGMENT)</code> → <code>RC_VERSION_UNSUPPORT</code>（src/server.c:2160）。<b>没有 TLS，也没有加密协商</b>，安全边界等于内网可信</td></tr><tr><td class="mono">CCP_F_FRAGMENT 0x04</td><td class="loc">include/ccp.h:20</td><td>同上直接拒。分片实际是靠“把大文件切成 60000 字节的 FILE_DATA 帧”在应用层做的，与 flag 无关</td></tr><tr><td class="mono">RC_RATE_LIMITED 0x000F</td><td class="loc">include/ccp.h:119</td><td>定义但从不返回：服务端没有任何限流逻辑，客户端只有把 rc 翻成中文的两处 switch（src/client_gtk.c:1181 / src/util.c:387）</td></tr><tr><td class="mono">CCP_WINDOW_DEF = 1</td><td class="loc">include/ccp.h:13</td><td>窗口恒为 1 = 严格停等。字段位置留着，流水线从未启用</td></tr><tr><td class="mono">CMD_OFFLINE_ACK 0x0203</td><td class="loc">include/ccp.h:38</td><td><b>本表唯一「只走一半」的一条</b>：服务端已实现并挂进分发（src/server.c:2192），Linux 客户端也确实会发它——离线补投下来的消息回 0x0203、实时消息回 0x0504（src/client_gtk.c:2367），两者在服务端共用同一个 on_offline_ack（src/server.c:2192 / :2210）。协议留了两条路，落库只有一条实现</td></tr></table>'}
+ ],
+ steps:[
+  {phase:"发送：从一次按钮回调到一帧上线"},
+  {lane:0,t:"enqueue(cmd, next_seq(), &amp;body)",d:"src/client_gtk.c:315。g_new0 一个 out_t，把 TLV body 深拷贝进它自己的 buf_t（:321-325-320），g_async_queue_push 进 g_outq（:327），回调当场返回。任何“点一下就卡住”的写法在这里都是 bug。"},
+  {a:0,b:1,kind:"local",t:"g_outq：GAsyncQueue 无界、自带锁",d:"入队不会失败，也就没有“队列满了就断连”这种设计。代价是主线程一旦被长任务拖住，出站帧可以无限堆积。"},
+  {lane:1,t:"conn_send：只写内存缓冲",d:"src/client_gtk.c:493 → src/net.c:182。先 ccp_hdr_write 写 14 字节头，再 memcpy body，全部落在 g_conn.tx 里，一个字节都不碰 fd。缓冲写满只 push_status 报「发送缓冲溢出，已丢弃 cmd=…」（src/client_gtk.c:494）——丢帧，不断连。"},
+  {lane:1,t:"conn_flush 才是真正的 send()",d:"src/client_gtk.c:498 → src/net.c:210。一轮只 flush 一次，所以同一轮里连发 5 帧也只有一次系统调用。"},
+  {a:1,b:2,kind:"local",t:"TCP 字节流：无消息边界，可粘可拆"},
+  {lane:2,t:"conn_recv → conn_frame_peek 攒帧",d:"src/net.c:160。rxlen&lt;14 → 返回 0（等）；头非法 → 返回负码（断连）；rxlen&lt;14+body_len → 返回 0（等）。只有凑齐完整一帧才返回 1，然后 conn_frame_consume 用 memmove 把它从 rx 里摘掉。"},
+  {lane:2,t:"handle_frame 三段闸门",d:"src/server.c:2168。① flag 保留位 → RC_VERSION_UNSUPPORT（:2171）；② 未认证连接的白名单只有 REGISTER / SALT / LOGIN / HEARTBEAT 四条（:2177-2180-2108），其余 → RC_NOT_LOGIN；③ 登录后的 switch 共 31 条 case（:2188-2218-2146），未知命令 → RC_VERSION_UNSUPPORT（:2219）。"},
+  {phase:"应答与推送：seq 的两种用法"},
+  {a:2,b:1,kind:"resp",f:"LOGIN_RESP",t:"应答：复用请求帧的 seq。Linux 客户端<b>没有按 seq 认领的请求槽</b>，seq 只是原样抄在事件里（src/client_gtk.c:253），决定走哪个 handler 的是命令字"},
+  {a:2,b:1,kind:"push",f:"FSTATUS_NOTIFY",t:"推送：服务端 next_seq() 另取新序号。它在客户端和应答是同一条路——同一个 switch（src/client_gtk.c:3197），区别只在于本地有没有一个状态对象能对上"},
+  {a:1,b:0,kind:"local",t:"push_frame(cmd, seq, body, len) → g_evq",d:"src/client_gtk.c:508 → :253。整帧 body 再拷一次进 ev_t（:261-262-261），主线程下一次 drain 才看得见。"},
+  {lane:0,t:"drain_events 每 50 ms 清空 g_evq",d:"src/client_gtk.c:3268，由 g_timeout_add(50, …) 挂上（:4436）。四类事件按 e-&gt;t 分发：EV_STATUS 写状态栏、EV_LINK 改按钮、EV_FRAME 进 handle_frame、EV_IO 进 handle_io。在这里、且只在这里，业务状态被修改。"},
+  {lane:2,t:"服务端自己也是先入缓冲",d:"src/net.c:210。EWOULDBLOCK 返回 0（缓冲留着，下一轮 tick 接着发），硬错误才置 c-&gt;closed。所有「先应答再断开」都靠它：send_result → conn_flush → drop_conn_after_flush（src/server.c:223）。"},
+  {a:2,b:3,kind:"db",t:"on_* 内部按需 store_*：一条命令一个事务"}
+ ],
+ machines:[
+  {t:"连接状态机 conn_t.state",
+   rail:[["CS_INIT","0 · 已 accept，未认证"],["CS_AUTHED","1 · 登录通过"],["CS_CLOSED","2 · 已关闭 / 待 flush","bad"]],
+   edges:[
+    ["CS_INIT","CS_AUTHED","on_login 里 digest_equal 通过（src/server.c:501）","写 conn->user_id、skey=session_id、status；随后回 LOGIN_RESP 并 conn_flush"],
+    ["CS_INIT","CS_INIT","白名单之外的任何命令","src/server.c:142 default → send_error(RC_NOT_LOGIN)，连接保留，等它去登录"],
+    ["CS_INIT","CS_INIT","首帧 magic/version/body_len 非法","ccp_hdr_parse 负码 → drop_conn，不尝试恢复对齐（TCP 上没有重同步标记）"],
+    ["CS_AUTHED","CS_AUTHED","已认证还发 LOGIN_REQ","on_login 首行 src/server.c:461 回 RC_BUSY。这正是「重复登录/顶号」的入口，注释特意把它从 default 里捞出来，免得被误报成版本不支持"],
+    ["CS_AUTHED","CS_CLOSED","LOGOUT_REQ / 90 s 空闲 / 被顶号 / 对端 FIN / flush 硬错误","drop_conn（src/server.c:215）→ store_user_set_status(ST_OFFLINE) + broadcast_status 推 0x030B + 清理 g_downloads 槽"],
+    ["CS_CLOSED","—","drop_conn_after_flush（src/server.c:223）","先把 tx 排空再 close(fd)，保证对端拿得到最后那条应答"]
+   ],
+   note:"两阶段关闭是协议层的通用出口。凡是服务端主动断开的命令（KICK / LOGOUT / 空闲超时），顺序都是「组应答 → conn_flush → drop_conn_after_flush」，绝不先关 fd —— 否则客户端收到的是 RST 而不是 RC_KICKED，界面就分不清“被顶号”和“网断了”。"},
+  {t:"客户端双线程交接（并发模型）",
+   rail:[["GTK 主线程","界面、状态机、g_files[] 16 槽、全部业务数据"],["worker 线程","唯一持有 fd 与文件句柄的线程"]],
+   edges:[
+    ["GTK 主线程","worker 线程","enqueue(cmd, seq, &amp;body) → g_outq（src/client_gtk.c:315 / :327）","命令字 + 序号 + 深拷贝的 TLV body。主线程不等结果；GAsyncQueue 自带互斥与条件变量，因此没有额外的链表临界区"],
+    ["GTK 主线程","worker 线程","push_io(kind, index, fid, path, offset, want, data, len) → g_ioq（:292 / :307）","哈希 / 读块 / 写块三件重活，对应 IO_HASH / IO_READ / IO_WRITE（:223）。100 MB 文件的 SHA-256 绝不能跑在 gtk_main 里"],
+    ["worker 线程","GTK 主线程","push_frame / push_status / push_link / push_io_done → g_evq（:253 / :269 / :283 / :358）","四类事件 EV_FRAME / EV_STATUS / EV_LINK / EV_IO（:32）。<b>队列没有上限</b>，也不靠信号量叫醒，主线程每 50 ms 自己来取（:4436）"],
+    ["worker 线程","worker 线程","一轮 = 建链 → 取一个 IO → 取空 outq → flush → recv → 睡 20 ms（src/client_gtk.c:459-526）","g_ioq 每轮只做<b>一个</b>任务（:485-489-476），g_outq 却一次取空（:490-497-484）——这个不对称决定了文件分块的节奏"],
+    ["GTK 主线程","GTK 主线程","drain_events 单点消费（src/client_gtk.c:3268）","所有状态迁移都发生在这里，因此业务状态不需要任何锁"]
+   ],
+   note:"这套设计把「谁拥有 socket」和「谁拥有界面」彻底分开，代价是每条网络交互都要走两次队列拷贝。好处是 UI 永不卡顿，且<b>所有业务状态（g_files / g_friends / g_groups / g_sessions / g_uid）只被 GTK 主线程读写</b>，因此全仓库只有一把 <code>pthread_mutex_t g_link_mtx</code>（src/client_gtk.c:247），且它只护 host 与 port 两个字符串（worker 读 :463-466-453，UI 写 :3304-3308-3204）——不给业务状态加锁，是因为根本没有人跟它抢。详见 ⑦ 客户端双线程。"}
+ ]},
+{id:"auth", nav:"② 认证与连接", sub:"注册 · 取盐 · 登录 · 顶号 · 保活",
+ title:"认证与连接：明文口令永不出网，但摘要即密码",
+ lead:"链路是三步：REGISTER（自己生成盐和摘要）→ SALT_REQ（登录后先问服务器要盐）→ LOGIN_REQ（上行摘要）。服务端只存不重算，顶号的判据在内存而不在数据库。",
+ lanes:[["客户端 · GTK 主线程","src/client_gtk.c:3268 drain_events，唯一改业务状态的地方"],["客户端 · worker 线程","worker_main :452 独占 fd，一轮末尾睡 20 ms（:526）"],["服务端 server.c","on_* 处理 + 广播"],["MySQL","v2_user / v2_session"]],
+ overview:[
+  {h:"这条链路上的三个设计决定",
+   html:'<div class="grid3"><div class="card"><h4>① 盐与摘要在客户端算</h4><p class="small">注册时客户端自己 <code>rand_bytes</code> 出 16 B 盐、自己用 digest_of 算 <code>SHA-256(盐‖口令)</code>，把两者一起上行（src/client_gtk.c:1116-1131）。服务端连明文都从没见过。</p></div><div class="card"><h4>② 服务端只比对，不重算</h4><p class="small">登录时 <code>digest_equal()</code>（src/server.c:170）把上行摘要与库里 <code>pwd_digest</code> 逐字节比较。没有挑战-应答，没有迭代次数，盐只是防彩虹表。</p></div><div class="card"><h4>③ 顶号判据在内存</h4><p class="small"><code>conn_by_user(user_id)</code>（src/server.c:116）命中即踢。<code>v2_session</code> 的 <code>uk_session_user</code> 只保证库里不残留多行，不参与判定。</p></div></div><pre>线上到底跑了什么（全程无 TLS）：\n  REGISTER_REQ  0x0108   account | nickname | salt(16B) | SHA256(salt||pwd)(32B) | device\n  SALT_REQ      0x010C   account\n  SALT_RESP     0x010D   rc | salt(16B)\n  LOGIN_REQ     0x0101   account | digest(32B) | device | client_time_ms | status\n  LOGIN_RESP    0x0102   rc | user_id | session_id(32B) | server_now_ms | status | pending 计数…</pre><div class="note"><b>安全边界要说清楚。</b>好处是明文口令绝不出网、数据库泄露也拿不到口令（除非离线爆破 32 B 摘要）。代价是<b>摘要等价于密码</b>：拿到 pwd_digest 的人不需要盐就能直接 LOGIN_REQ 通过。单次 SHA-256 无迭代，离线爆破成本极低。这是课程实验的可接受取舍，但不是可上生产的方案。</div>'}
+ ],
+ steps:[
+  {phase:"① 注册：盐和摘要都在客户端诞生"},
+  {lane:0,t:"do_register()",d:"src/client_gtk.c:1116 生成 16 B 随机盐 → digest_of(盐‖明文口令) → enqueue(CMD_REGISTER_REQ)。明文也不在这段栈里：collect_login_fields 把它从输入框抄进 <code>static char g_login_password[128]</code>（:147 / :3294），全程驻留进程内存；登出只清空<b>输入框</b>（:3377），这块全局缓冲<b>从不擦除</b>——比 Windows 端「函数返回即失效」的栈上副本更值得留意。"},
+  {a:0,b:1,kind:"local",t:"enqueue(CMD_REGISTER_REQ, next_seq(), &amp;body) → g_outq",d:"src/client_gtk.c:1129 → :315 → :327。主线程把 TLV body 深拷贝进 out_t 就返回了；下面每一条 → 服务端的箭头都发生在 worker 那一轮里（:490-498-485）。后面各模块不再重复画这一跳。"},
+  {a:1,b:2,f:"REGISTER_REQ"},
+  {a:2,b:3,kind:"db",f:"REGISTER_REQ",t:"INSERT v2_user：pwd_salt / pwd_digest 原样入库"},
+  {a:2,b:1,f:"REGISTER_RESP"},
+  {a:1,b:0,kind:"resp",f:"REGISTER_RESP",t:"handle_register_resp 只认命令字 → 成功记下 user_id，失败把 rc_text(RC_ACCOUNT_EXISTS) 写进系统会话"},
+  {phase:"② 取盐：先问服务器要这个账号的盐"},
+  {lane:0,t:"request_salt_login()",d:"src/client_gtk.c:1085 这一步只发账号（tag 0x01），顺带清掉 g_salt_len、置 g_waiting_login=1。密码留在主线程的全局缓冲里，没有 pending 槽要登记。"},
+  {a:1,b:2,f:"SALT_REQ"},
+  {a:2,b:3,kind:"db",f:"SALT_REQ",t:"SELECT user_id,account,nickname,pwd_salt,pwd_digest,status,last_login_ms,created_ms FROM v2_user WHERE account=?"},
+  {a:2,b:1,f:"SALT_RESP"},
+  {phase:"③ 认证：比对，而不是重算"},
+  {lane:0,t:"digest_of(salt ‖ password)",d:"src/client_gtk.c:1075-1082 在<b>主线程</b>单次哈希，无迭代、无服务端 nonce 参与。盐的唯一作用是让同密码的不同用户摘要不同。"},
+  {a:1,b:2,f:"LOGIN_REQ"},
+  {a:2,b:3,kind:"db",f:"LOGIN_REQ",t:"SELECT v2_user → INSERT…ON DUPLICATE KEY UPDATE v2_session(expire=now+24h) → UPDATE v2_user.status / last_login_ms"},
+  {lane:2,t:"顶号判定：conn_by_user(user_id) 命中旧连接",d:"src/server.c:116 → kick_conn（:232）：给旧连接发 RC_KICKED 的 KICK_NOTIFY，然后 conn_flush + drop_conn_after_flush。数据库层完全不参与。"},
+  {a:2,b:1,kind:"push",f:"KICK_NOTIFY",t:"发给被顶掉的旧连接（另一个进程）"},
+  {a:2,b:1,f:"LOGIN_RESP"},
+  {a:1,b:0,kind:"resp",f:"LOGIN_RESP",t:"handle_login_resp（src/client_gtk.c:2454）：g_authed=1、存 32 B g_skey 与 g_uid"},
+  {lane:0,t:"登录成功后立刻四次拉取",d:"离线消息 0x0201（仅当 has_offline）→ 好友列表 0x0301 → 群列表 0x040D → 待处理文件 0x0611（src/client_gtk.c:2496-2504）。这四步是后面所有模块的起点。"},
+  {phase:"④ 保活与优雅退出"},
+  {lane:0,t:"hb_tick 每 25 秒",d:"main 里 g_timeout_add(25000, hb_tick)（src/client_gtk.c:4437）；回调只看 g_connected，不看 g_authed，所以未登录也在发 0x0105（:3407-3412-3307），顺带让服务端刷新 last_ms"},
+  {a:1,b:2,f:"HB_REQ"},
+  {a:2,b:1,f:"HB_RESP"},
+  {lane:2,t:"服务端 200 ms tick 扫描 last_ms",d:"now − last_ms &gt; 90000（HB_TIMEOUT_MS，src/server.c:25）→ drop_conn（:215）→ store_user_set_status(ST_OFFLINE) + broadcast_status 给在线好友推 0x030B"},
+  {a:1,b:2,f:"LOGOUT_REQ"},
+  {a:2,b:3,kind:"db",f:"LOGOUT_REQ",t:"DELETE v2_session + UPDATE v2_user SET status=ST_OFFLINE"},
+  {a:2,b:1,f:"LOGOUT_RESP",t:"RC_OK 后先 conn_flush 再 drop_conn_after_flush —— 客户端因此总能收到应答而不是 RST"}
+ ],
+ machines:[
+  {t:"在线状态 v2_user.status（ST_*）",
+   rail:[["ST_OFFLINE","0 · 离线"],["ST_ONLINE","1 · 在线"],["ST_BUSY","2 · 忙碌"],["ST_AWAY","3 · 离开"],["ST_HIDDEN","4 · 隐身"]],
+   edges:[
+    ["ST_OFFLINE","ST_ONLINE..ST_HIDDEN","LOGIN_REQ 的 tag 0x05 指定，缺省 ST_ONLINE，越界即 RC_BAD_PARAM","on_login → store_user_set_status（src/store_mysql.c:758），随后 broadcast_status 推 0x030B 给在线好友"],
+    ["ST_ONLINE..ST_HIDDEN","ST_OFFLINE","LOGOUT_REQ / drop_conn / 90 s 空闲超时","同上写库，再广播；last_login_ms 由 store_user_touch_login（:767）单独更新，用于「上次登录时间」显示"],
+    ["任意","任意","没有「改状态」命令","唯一入口是 LOGIN_REQ 的 0x05。想从在线改成隐身，必须重新登录一次"]
+   ],
+   note:"0x030C/0x030D（FRIEND_STATUS_REQ/RESP）是按需查询：服务端用内存 conn_status() 现算，不查库——所以查到的状态永远比 v2_user.status 更及时。库里那一列的意义是重启后与离线展示，不是实时视图。"},
+  {t:"客户端登录态与会话",
+   rail:[["未登录","g_authed=0，只有注册/取盐/登录/心跳四类请求可发"],["已登录","g_authed=1，本地存 session_id（= conn->skey）"],["已断开","on_link_changed(0)（src/client_gtk.c:2301）","bad"]],
+   edges:[
+    ["未登录","已登录","handle_login_resp（src/client_gtk.c:2454）","g_authed=1 之后才有资格发业务帧；本端<b>不登记任何 seq 槽</b>，应答全靠命令字进 handle_frame 的 switch（:3197）"],
+    ["已登录","已断开","KICK_NOTIFY / worker 读到 FIN 或硬错误 / 用户点断开","EV_LINK → on_link_changed（src/client_gtk.c:2301）把 g_authed、g_waiting_login 清零。没有待回填的请求槽，也没有草稿还原——发送侧本来就是乐观上屏"],
+    ["已断开","未登录","界面回到未认证态","只是断线（没点登出）时 g_files[16] 与会话记录都留着，重连登录后由 0x0611 把没传完的记录接回来；点登出则 client_reset_all 直接 memset(g_files)（:3363）"]
+   ],
+   note:"注意没有“自动重连”。协议里没有会话恢复（resume-by-session_id）这条命令：session_id 只是被记录下来，重连后必须重新走 SALT+LOGIN。这是本实验与真实 IM 最大的差距之一。"}
+ ]},
+/* ---------------- ③ 好友关系 ---------------- */
+{id:"friend", nav:"③ 好友关系", sub:"申请-同意 · 单向两行 · 备注",
+ title:"好友：一次插入两行，备注各说各话",
+ lead:"关系模型是「单向两行」：store_friend_accept 一次写 (a,b) 与 (b,a)，因此 alias 彼此独立、互不可见。加好友是两段式（申请单 + 本人确认），跟入群邀请完全同构。",
+ lanes:[["A · GTK 主线程","src/client_gtk.c:3268 drain_events，业务状态只在这里变"],["A · worker 线程","worker_main :452，唯一持有 fd 的线程"],["服务端 server.c","friend 的 7 个 on_*"],["MySQL","v2_friend / v2_friend_request"],["客户端 B","对端：同样两线程，这里合成一条"]],
+ overview:[
+  {h:"为什么是两行，而不是一行 + 双向标志",
+   html:'<pre>v2_friend  PRIMARY KEY (user_id, peer_id)   KEY idx_friend_peer(peer_id)   CHECK (user_id &lt;&gt; peer_id)\n\n  同意一次 →  friend_insert_pair(src/store_mysql.c:831) 在同一个事务里插两行\n     (a, b, alias=NULL)   ← a 视角：b 是我的好友，我可以给它改备注\n     (b, a, alias=NULL)   ← b 视角：a 是我的好友\n\n  删除一次 →  store_friend_del(:920) 用 OR 一条语句删两行\n     DELETE FROM v2_friend WHERE (user_id=a AND peer_id=b) OR (user_id=b AND peer_id=a)</pre><table><tr><th>后果</th><th>说明</th></tr><tr><td>备注互不可见</td><td>alias 各自存在自己那一行；改备注只 UPDATE <code>user_id=我 AND peer_id=对方</code>（src/store_mysql.c:952），对方永远看不到</td></tr><tr><td>删除是双向的</td><td>OR 删两行 = 一方删除，双方都脱关系。没有「只从我的列表里移除」这种语义</td></tr><tr><td>不会出现单向残留</td><td>两行同事务插入 / 同语句删除，所以「a 有 b 而 b 没有 a」在库里不可能成立</td></tr><tr><td>查询很便宜</td><td>我的列表走 PK 前缀 user_id；「谁加了我」走 idx_friend_peer</td></tr></table>'},
+  {h:"闸门顺序（每个 on_friend_* 都相同）",
+   html:'<ol class="tight"><li>必填 TLV 精确解析 → 否则 <em>RC_BAD_PARAM</em></li><li>定位对端：tag 0x01 user_id 或 tag 0x03 account（<b>二选一，同时给视为非法</b>）→ 查不到 <em>RC_NO_USER</em> / 存储错 <em>RC_BUSY</em></li><li>target == 自己 → <em>RC_BAD_PARAM</em>（库里有 chk_friend_not_self 兜底）</li><li><code>store_friend_exists()</code> 三态返回：1 是好友 / 0 不是 / &lt;0 存储故障 —— 这个三态直接决定回 <em>RC_ALREADY_FRIEND</em>、<em>RC_NOT_FRIEND</em> 还是 <em>RC_BUSY</em></li><li>写库 → 先 send_result，再发通知（顺序不能反：通知失败不该让对方的应答变成错误）</li></ol><div class="note"><b>三态返回是这个代码库最一致的约定。</b>store_* 一律用「负数=故障、0=不成立、1=成立」，服务端再把它翻译成不同 RC。所以同一个「不是好友」和「数据库挂了」在客户端界面上是两个完全不同的提示。</div>'}
+ ],
+ steps:[
+  {phase:"① 登录后的第一次全量拉取"},
+  {lane:0,t:"handle_login_resp 之后 request_friends(0)",d:"src/client_gtk.c:2501 → :918。主线程只组 body 再 enqueue（:923），一帧都没发；请求帧从 worker 泳道出，应答帧回到 worker 泳道，再经 g_evq 交给主线程。"},
+  {a:1,b:2,f:"FLIST_REQ"},
+  {a:2,b:3,kind:"db",f:"FLIST_REQ",t:"SELECT v2_friend JOIN v2_user ON peer_id … WHERE user_id=? —— alias 取我自己的那一行"},
+  {a:2,b:1,f:"FLIST_RESP",t:"list&lt;friend_item&gt; + has_more + next_cursor"},
+  {a:1,b:0,kind:"local",t:"push_frame(CMD_FRIEND_LIST_RESP) → g_evq → drain_events",d:"src/client_gtk.c:508 → :253 → :3272。这是所有 RESP / NOTIFY 回到业务状态的唯一一条路：worker 只负责把整帧 body 拷进 ev_t，剩下 50 ms 由主线程自己来取。"},
+  {lane:0,t:"has_more 就续拉",d:"handle_friend_list_resp 读到 has_more=1 就直接 request_friends(next_offset)（src/client_gtk.c:2541）。服务端 page_room()（src/server.c:248）按 LIST_PAGE_BUDGET=0xD000 字节预算截断本页条数，所以一次 LIST 可能要好几帧才拿全。"},
+  {phase:"② 加好友：申请 → 本人同意"},
+  {a:1,b:2,f:"FADD_REQ",t:"0x01 target_uid 或 0x03 account，加 0x02 附言"},
+  {lane:2,t:"复用待处理单，且附言不覆盖",d:"store_req_create（src/store_mysql.c:1019）：同一对 (from,to) 已有 state=0 的单 → 返回 1 复用旧 rid，<b>不 UPDATE verify_msg</b>。"},
+  {a:2,b:3,kind:"db",f:"FADD_REQ",t:"INSERT v2_friend_request(state=0) 或复用已有单"},
+  {a:2,b:1,f:"FADD_RESP",t:"RC_OK 只代表「申请已提交」，不代表对方同意"},
+  {lane:2,t:"通知内容以库里的单为准",d:"send_result 之后重新 store_req_get(rid) 取一遍再拼 0x0305（src/server.c:149）——若直接把本次请求的附言发过去，重复申请时对方看到的附言会与它自己列表里的不一致。"},
+  {a:2,b:4,kind:"push",f:"FADD_NOTIFY",t:"0x0305 只发给在线的 B；不在线什么都不做，等 B 登录后自取待处理申请"},
+  {a:4,b:2,f:"FRESULT_REQ",t:"B 决定：accept=1 同意 / 0 拒绝。只有 req.to_uid==我 且 state==0 才被受理"},
+  {a:2,b:3,kind:"db",f:"FRESULT_REQ",t:"同意 → store_friend_accept(src/store_mysql.c:1121)：UPDATE state=1 + friend_insert_pair 插两行 v2_friend"},
+  {a:2,b:4,f:"FRESULT_RESP"},
+  {a:2,b:1,kind:"push",f:"NOTICE",t:"type=0x01「对方已同意好友申请」给 A（src/server.c:789）；拒绝则是 type=0x02"},
+  {a:2,b:1,kind:"push",f:"FSTATUS_NOTIFY",t:"双方各广播一次在线状态，让两边的列表同时变绿（broadcast_status ×2，src/server.c:172）"},
+  {phase:"③ 备注、状态查询与删除"},
+  {a:1,b:2,f:"FALIAS_REQ"},
+  {a:2,b:3,kind:"db",f:"FALIAS_REQ",t:"UPDATE v2_friend SET alias=? WHERE user_id=我 AND peer_id=对方 —— 只动自己那一行"},
+  {a:2,b:1,f:"FALIAS_RESP"},
+  {a:1,b:2,f:"FSTATUS_REQ",t:"主动查某人当前状态，不等推送"},
+  {a:2,b:3,kind:"db",f:"FSTATUS_REQ",t:"store_user_by_id 只取 last_login_ms；status 用内存 conn_status() 现算，不查库"},
+  {a:2,b:1,f:"FSTATUS_RESP"},
+  {a:1,b:2,f:"FDEL_REQ"},
+  {a:2,b:3,kind:"db",f:"FDEL_REQ",t:"DELETE … WHERE (user_id=a AND peer_id=b) OR (user_id=b AND peer_id=a)"},
+  {a:2,b:1,f:"FDEL_RESP",t:"注意：删除后没有任何通知给对方——对方要等下次 FLIST 或收到消息才发现"}
+ ],
+ machines:[
+  {t:"申请单 v2_friend_request.state",
+   rail:[["state=0","待处理"],["state=1","已同意","terminal"],["state=2","已拒绝","bad"]],
+   edges:[
+    ["（无单）","state=0","FADD_REQ 通过全部闸门","INSERT；idx_request_to(to_uid,state,request_id) 就是 B 拉待处理列表的索引"],
+    ["state=0","state=0","同一对再次 FADD_REQ","复用旧 rid 返回 1，附言不变，仍给对方发一次 0x0305"],
+    ["state=0","state=1","FRESULT_REQ accept=1 且处理人是 to_uid","同事务插两行 v2_friend；此后 A 可直接发私聊与文件"],
+    ["state=0","state=2","FRESULT_REQ accept=0","行留着做历史，不再出现在待处理列表（查询带 state=0）"],
+    ["state=1 / state=2","任意","再次 FRESULT_REQ","src/server.c:696 <code>req.state != 0</code> → RC_BAD_PARAM。所以「同意」不能重复点，也不会二次插关系行"]
+   ],
+   note:"申请单不会被删除，也没有过期时间。state=1/2 的行永远留在表里做历史。A 想重新申请只能等 B 删除关系后新建一条 state=0（因为已存在好友行时 FADD 会先被 RC_ALREADY_FRIEND 挡掉）。"},
+  {t:"好友关系对投递的影响",
+   rail:[["非好友","无关系行"],["好友","两行同时存在","terminal"]],
+   edges:[
+    ["非好友","非好友","P2P_CHAT_SEND / FILE_OFFER_REQ","store_friend_exists != 1 → RC_NOT_FRIEND。聊天与文件都强绑好友关系；<b>群聊不绑</b>，只看群成员"],
+    ["非好友","好友","state=0 的单被 to_uid 同意","friend_insert_pair 一次成立，无中间态"],
+    ["好友","非好友","任一方 FDEL_REQ","OR 删两行，双向同时失效；此后旧会话仍可读，但新消息一律 RC_NOT_FRIEND"]
+   ],
+   note:"这一条是理解整个协议的钥匙：好友关系不是「联系人列表」这种纯客户端概念，而是服务端在 on_p2p_send / on_file_offer 里逐条校验的<b>授权位</b>。删好友之后对方发不进来，自己也发不出去，但已入库的历史消息与离线队列不受影响（v2_message 没有 FK 指向 v2_friend）。"}
+ ]},
+
+/* ---------------- ④ 群组 ---------------- */
+{id:"group", nav:"④ 群组", sub:"建群 · 邀请 · 踢人 · 事件流",
+ title:"群组：成员是物理行，解散是软删除",
+ lead:"加入 = INSERT 一行 v2_group_member，退出/被踢 = DELETE 那一行，解散 = 只把 v2_group.deleted 置 1。每个动作同时写一条 v2_group_event 并把 0x0411 事件推给相关的人。",
+ lanes:[["操作者 · GTK 主线程","src/client_gtk.c:3268，对话框回调与状态机都在这儿"],["操作者 · worker 线程","worker_main :452，唯一持有 fd 的线程"],["服务端 server.c","group 的 10 个 on_*"],["MySQL","v2_group / _member / _invite / _event"],["其他成员客户端","通知目标：同样两线程，这里合成一条"]],
+ overview:[
+  {h:"四张表各自承担什么",
+   html:'<table><tr><th>表</th><th>作用</th><th>关键约束 / 索引</th></tr><tr><td class="mono">v2_group</td><td>群档案：名字、群主、成员数、<b>deleted 软删标记</b></td><td>idx_group_active(deleted,group_id)；FK owner ON DELETE <b>RESTRICT</b>——有群的账号删不掉</td></tr><tr><td class="mono">v2_group_member</td><td>成员关系本体（PK 复合键）</td><td>PK(group_id,user_id) + idx_member_user(user_id,group_id)：后者就是「我有哪些群」的索引</td></tr><tr><td class="mono">v2_group_invite</td><td>待处理的入群邀请</td><td>CHECK state IN(0,1,2)；FK group ON DELETE CASCADE</td></tr><tr><td class="mono">v2_group_event</td><td>事件审计流水（只写不读）</td><td>operator/target 均 FK ON DELETE SET NULL——人删了事件还在</td></tr></table><p class="small">member_count 是<b>冗余计数</b>，由 group_update_count 在每次成员变动后重算回写。列表接口直接读它，省掉一次 COUNT。</p>'},
+  {h:"权限模型与一个诚实的说明",
+   html:'<pre>group_has_permission(g, op)   src/store_mysql.c:1318\n  if (op == g-&gt;owner_uid) return 1;                      // 群主，直接放行\n  SELECT role FROM v2_group_member\n    WHERE group_id=? AND user_id=? FOR UPDATE;           // 行锁，防并发改角色\n  return rc == 1 &amp;&amp; role == ROLE_ADMIN;                  // 仅管理员放行</pre><div class="note"><b>ROLE_ADMIN(1) 在这套协议里无法被授予。</b>唯一写 role 的地方是 group_insert_members（src/store_mysql.c:1357）：<code>role = ids[i]==owner ? ROLE_OWNER : ROLE_MEMBER</code>，邀请同意时也走同一条路径。因此线上只会出现 0 与 2，管理员分支是<b>预留能力</b>。任何写 role=1 的设想都需要一条新命令（如 GROUP_SET_ROLE）。</div><table><tr><th>动作</th><th>谁能做</th><th>失败时的 RC</th></tr><tr><td>RENAME / DISBAND / INVITE / KICK</td><td>owner，或（代码允许的）ADMIN</td><td>RC_NO_PERMISSION</td></tr><tr><td>LEAVE</td><td>普通成员；<b>群主不行</b>（src/store_mysql.c:2252 直接 STORE_NO_PERMISSION）</td><td>RC_NO_PERMISSION</td></tr><tr><td>LIST / INFO / 群聊发送</td><td>任意在职成员</td><td>RC_NO_GROUP / RC_NO_PERMISSION</td></tr></table><p class="small">四个入口（invite_create / disband / kick / leave）都先 <code>db_begin()</code> 再取群行做权限判断，整段在事务里完成——因为成员上限 512 的 notify 数组必须在同一份一致性视图上算。</p>'}
+ ],
+ steps:[
+  {phase:"① 建群：一步到位，被拉的人没有拒绝权"},
+  {lane:0,t:"对话框收群名与账号列表 → request_group_create",d:"src/client_gtk.c:3604 → :967。主线程把账号串成 u64 列表、组 TLV、enqueue(CMD_GROUP_CREATE_REQ)（:973）后立刻返回；界面上的“已提交”只代表进了 g_outq。"},
+  {a:1,b:2,f:"GCREATE_REQ",t:"0x01 群名 + 0x02 u64 列表 或 0x03 账号列表（二选一，同时给 → RC_BAD_PARAM）"},
+  {lane:2,t:"账号列表先解析成 uid",d:"parse_account_list（src/server.c:283）逐个 store_user_by_account；有一个查不到就整单失败 RC_GROUP_MEMBER_INVALID。上限 CCP_MAX_GROUP_SIZE−1=511（留一格给群主）。"},
+  {a:2,b:3,kind:"db",f:"GCREATE_REQ",t:"INSERT v2_group(deleted=0) + group_insert_members(owner→role 0，其余→role 2) + member_count + group_add_event(GE_JOIN)"},
+  {a:2,b:1,f:"GCREATE_RESP",t:"0x02 = 新 group_id"},
+  {a:2,b:4,kind:"push",f:"GEVENT_NOTIFY",t:"GE_JOIN(0x01)：notify 列表 = 所有新成员 + targets 本身（group_event_notify src/server.c:327 会补齐不在 notify 里的 target）"},
+  {phase:"② 邀请：与好友申请同构的两段式"},
+  {a:1,b:2,f:"GINVITE_REQ",t:"0x01 gid + 0x02/0x03 候选人列表 + 0x04 附言"},
+  {lane:2,t:"邀请阶段绝不写成员表",d:"store_group_invite_create（src/store_mysql.c:1786）先 group_lock_active 锁群、再剔掉已在群内的人（:1838-1848-1848），把剩下的交给 group_invite_insert_many（:1700）逐行落 state=0。若<b>人人都在群内</b>则 need_count==0 → 直接 db_rollback 返回 1（:1849-1851-1851），应答 tag 0x04=1 且一条通知都不发。"},
+  {a:2,b:3,kind:"db",f:"GINVITE_REQ",t:"INSERT v2_group_invite(state=0) × ninv（同事务写 group_add_event）"},
+  {a:2,b:1,f:"GINVITE_RESP",t:"0x02 gid / 0x03 实际发出的邀请数 / 0x04 全部已在群内标志"},
+  {a:2,b:4,kind:"push",f:"GINVITE_NOTIFY",t:"0x0412 逐个发给被邀请人（send_group_invite_notify src/server.c:431 带 8 个 tag，含群名与邀请人资料，收件人不用二次查询就能渲染）"},
+  {a:4,b:2,f:"GINVRESULT_REQ",t:"invite_id + accept。只有 to_uid 本人能处理"},
+  {a:2,b:3,kind:"db",f:"GINVRESULT_REQ",t:"同意 → store_group_invite_accept(src/store_mysql.c:1951)：state=1 + INSERT v2_group_member(role=ROLE_MEMBER) + member_count++，并<b>再校验一次好友关系</b>"},
+  {a:2,b:4,f:"GINVRESULT_RESP",t:"0x02 gid / 0x03 invite_id / 0x04 accept 回显"},
+  {a:2,b:1,kind:"push",f:"NOTICE",t:"给自己 type=0x01「已加入群聊」；给邀请人「对方已同意/拒绝入群邀请」（src/server.c:1031）"},
+  {a:2,b:4,kind:"push",f:"GEVENT_NOTIFY",t:"GE_JOIN 广播给其余成员"},
+  {phase:"③ 踢人 / 退群 / 解散"},
+  {a:1,b:2,f:"GKICK_REQ",t:"gid + 批量目标（上限 512）"},
+  {a:2,b:3,kind:"db",f:"GKICK_REQ",t:"group_has_permission 校验 → DELETE v2_group_member × n + member_count-- + group_add_event(GE_KICK)"},
+  {a:2,b:1,f:"GKICK_RESP"},
+  {a:2,b:4,kind:"push",f:"GEVENT_NOTIFY",t:"GE_KICK(0x03)：<b>被踢者也在接收名单里</b>（targets 补齐逻辑），这样它的界面才能把会话标成「你已被移出群」"},
+  {a:1,b:2,f:"GLEAVE_REQ"},
+  {a:2,b:3,kind:"db",f:"GLEAVE_REQ",t:"群主 → STORE_NO_PERMISSION；非成员 → STORE_INVALID_MEMBER；否则 DELETE 行 + 事件 GE_LEAVE"},
+  {a:2,b:1,f:"GLEAVE_RESP"},
+  {a:1,b:2,f:"GDISBAND_REQ"},
+  {a:2,b:3,kind:"db",f:"GDISBAND_REQ",t:"UPDATE v2_group SET deleted=1 —— 成员行、消息行、事件行一律保留"},
+  {a:2,b:1,f:"GDISBAND_RESP"},
+  {a:2,b:4,kind:"push",f:"GEVENT_NOTIFY",t:"GE_DISBAND(0x05) 发给全部成员，随后它们的 LIST 里就没有这个群了"},
+  {phase:"④ 列表与详情：两个不同粒度"},
+  {a:1,b:2,f:"GLIST_REQ",t:"登录后自动发（src/client_gtk.c:2502 那一串拉取里）"},
+  {a:2,b:3,kind:"db",f:"GLIST_REQ",t:"store_group_list_of(src/store_mysql.c:2366)：JOIN v2_group_member + v2_group WHERE deleted=0"},
+  {a:2,b:1,f:"GLIST_RESP",t:"list&lt;group_item&gt; + 我自己的 role + 成员数（GROUP_LIST_CAP=1024）"},
+  {a:1,b:2,f:"GINFO_REQ",t:"点开群才发，按需"},
+  {a:2,b:3,kind:"db",f:"GINFO_REQ",t:"群档案 + store_group_members(src/store_mysql.c:2342) 全员 + 我的 role(src/store_mysql.c:2320)"},
+  {a:2,b:1,f:"GINFO_RESP",t:"list&lt;member_item&gt;；人数超过一页预算时靠 page_room 截断"}
+ ],
+ machines:[
+  {t:"成员身份（物理行，不是状态位）",
+   rail:[["不在群","无 v2_group_member 行"],["ROLE_MEMBER","2 · 普通成员"],["ROLE_OWNER","0 · 群主，唯一"],["ROLE_ADMIN","1 · 协议无法授予","bad"]],
+   edges:[
+    ["不在群","ROLE_OWNER","建群","group_insert_members 把 owner 那行写成 0（src/store_mysql.c:1359）"],
+    ["不在群","ROLE_MEMBER","建群时被直接拉入","无需同意——这是与邀请路径最大的区别"],
+    ["不在群","ROLE_MEMBER","GINVRESULT_REQ accept=1","store_group_invite_accept 才 INSERT（src/store_mysql.c:2061）"],
+    ["ROLE_MEMBER","不在群","GLEAVE_REQ（自愿）或 GKICK_REQ（被动）","DELETE 行；两者都写一条 v2_group_event 并广播 0x0411"],
+    ["ROLE_OWNER","不在群","GLEAVE_REQ","<b>被拒绝</b>：src/store_mysql.c:2252 返回 STORE_NO_PERMISSION → RC_NO_PERMISSION。群主只能走解散"],
+    ["ROLE_MEMBER","ROLE_ADMIN","（无路径）","预留分支，需要新增命令才能生效"]
+   ],
+   note:"用物理行而不是 status 字段，好处是 idx_member_user 直接就是「我的群列表」，不需要 WHERE status=1；代价是「退群历史」只能靠 v2_group_event 还原，成员表本身不留痕。"},
+  {t:"群的生命周期（v2_group.deleted）",
+   rail:[["deleted=0","活跃"],["deleted=1","已解散","terminal"]],
+   edges:[
+    ["（无）","deleted=0","GROUP_CREATE_REQ","group_id 由 AUTO_INCREMENT 分配，永不复用"],
+    ["deleted=0","deleted=0","RENAME / INVITE / KICK / LEAVE","member_count 每次重算回写"],
+    ["deleted=0","deleted=1","GDISBAND_REQ 且我是 owner","软删。所有查询（list_of / get / members）都带 deleted=0，因此它对所有人立刻“消失”"],
+    ["deleted=1","deleted=0","（无路径）","没有恢复解散的接口；也没有“重新激活”"]
+   ],
+   note:"解散为什么用软删：v2_message 里 conv_type=CT_GROUP、conv_id=gid 的历史消息还指着这个 group_id。FK 是 fk_message_user→v2_user，不指向 v2_group，所以真删群行不会破坏消息；但群档案一旦删掉，历史消息就再也解析不出群名。软删保住了这段可读性。"}
+ ]},
+/* ---------------- ⑤ 消息与离线 ---------------- */
+{id:"chat", nav:"⑤ 消息与离线", sub:"落库优先 · 幂等 · 至少一次",
+ title:"消息：先落库、再试投，离线只是「没投出去」而不是另一条路",
+ lead:"私聊与群聊共用同一段投递逻辑：store_msg_deliver 在一个事务里 INSERT v2_message 并为不在线的收件人批量 INSERT v2_offline，然后才尝试实时推送。没有独立的“离线消息”分支，也没有已读位——离线队列的消失全靠接收方逐条回 0x0504。",
+ lanes:[["发送方 · GTK 主线程","src/client_gtk.c:3268，乐观上屏与 ACK 处理都在这儿"],["发送方 · worker 线程","worker_main :452，唯一持有 fd 的线程"],["服务端 server.c","deliver_chat / on_offline_*"],["MySQL","v2_message / v2_offline"],["接收方 · worker 线程","对端的 conn_recv / push_frame"],["接收方 · GTK 主线程","msg_item_show 与 ack_offline"]],
+ overview:[
+  {h:"一次 store_msg_deliver 里发生的七件事",
+   html:'<ol class="tight"><li>参数自检：client_msg_no≠0、content ≤ MAX_CONTENT(8192)、conv_type ∈ {1,2}、msg_type ∈ {1..4}，任一不合规 <em>return -1</em>（src/store_mysql.c:2412）</li><li>先查 <code>store_msg_by_client_no(from, cmno)</code> → 命中就走 idem_hit（:2466）</li><li>收件人列表 dedup_ids 去重</li><li><code>db_begin()</code> 开事务，<b>再查一次</b>幂等键（防并发插入）</li><li><code>users_exist()</code> 批量校验收件人真的存在 → 有一个不存在就整体回滚，返回 <code>STORE_INVALID_MEMBER</code></li><li>INSERT v2_message 拿 msg_id；撞 ER_DUP_ENTRY 则回滚并重新走 idem_hit</li><li>offline_insert_rows（:2430）为每个收件人写一行 v2_offline，expire_ms = now + 7 天（OFFLINE_RETENTION_MS，src/store_mysql.c:18）→ commit</li></ol><pre>返回值语义（调用方 on_p2p_send / on_group_send 全依赖它）：\n  0  = 全新插入成功   → 才允许 deliver_chat 实时推送\n  1  = 幂等命中且内容完全相同，复用旧 msg_id → 回 RC_OK 但<b>不再投递</b>\n -1  = 存储故障        → RC_BUSY\n  5  = STORE_IDEM_CONFLICT（同号但内容不同）→ RC_BAD_PARAM</pre><div class="note"><b>源码里最值钱的一条注释</b>（src/server.c:1279）：STORE_IDEM_CONFLICT 是<b>正数</b>，但它同样代表“什么都没写进去”，必须按失败应答。否则服务端会回 RC_OK 且 msg_id=0，客户端既不显示也不恢复草稿——消息就这样无声消失了。</div>'},
+  {h:"msg_item：聊天与离线共用的嵌套条目",
+   html:'<p class="small">7 个 tag，定义在 proto_put_msg_item（src/proto.c:5-17），被 0x0503 / 0x0507 / 0x0202 三种帧复用。Linux 端解析在 msg_item_show（src/client_gtk.c:2314），由 handle_list_items（:2371）把列表逐个元素喂进来；会话键就是 conv_type + conv_id（群）或 from_uid（私聊）。</p><p class="small">下表把它的字段与 v2_message 列一一对齐，可以直接看「协议字段 → 数据库列」的映射。</p>'}
+ ],
+ steps:[
+  {phase:"① 私聊：一条消息的三种命运"},
+  {lane:0,t:"send_current() → send_p2p()",d:"src/client_gtk.c:1135。client_msg_no 是<b>自增计数器</b>，起点由 now_ms()&lt;&lt;20 混一个随机数得来（:4381），既保证重启后不重放又保持单调；content ≤ 8192 字节；不登记任何请求槽。"},
+  {lane:0,t:"注意：上屏与发送是同一次点击里做完的",d:"实现是<b>乐观上屏</b>——send_p2p 一入队，session_add_line(outgoing=1) 就把气泡画出来并清空输入框（src/client_gtk.c:3805-3806，输入框在 :3816 清空）。此刻服务端还没收到这帧，界面上却已经有了。"},
+  {a:0,b:1,kind:"local",t:"enqueue(CMD_P2P_CHAT_SEND, next_seq(), &amp;body) → g_outq",d:"src/client_gtk.c:1144 → :327。主线程到这儿就结束了，P2P_SEND 那一箭要等 worker 下一次醒来才真正上线（:490-498-485）。"},
+  {a:1,b:2,f:"P2P_SEND"},
+  {lane:2,t:"闸门：参数 → 好友关系 → 在线判断",d:"src/server.c:1263。store_friend_exists 不是好友 → RC_NOT_FRIEND 直接终止；<code>!conn_by_user(to)</code> 只补一条 NOTICE type=0x03「对方当前离线，消息将在其登录后送达」，<b>不改变投递逻辑</b>。"},
+  {a:2,b:3,kind:"db",f:"P2P_SEND",t:"一个事务：INSERT v2_message（拿 msg_id）+ 收件人若离线则 INSERT v2_offline(expire=+7d)"},
+  {a:2,b:1,f:"P2P_ACK",t:"tag 0x02 = 服务端分配的真实 msg_id"},
+  {lane:0,t:"ACK 只用来报失败",d:"handle_p2p_ack（src/client_gtk.c:3123）读出 rc：非 RC_OK 就往系统会话写一行失败原因，已经画上去的气泡<b>不回收</b>。既没有 pending_find(seq)，也没有草稿还原——这是与 Windows 参考端最直观的行为差异。"},
+  {a:2,b:4,kind:"push",f:"CHAT_DELIVER",t:"仅当 r==0（全新插入）才推；list&lt;msg_item&gt; 里就一条 + tag 0x02 服务端时间"},
+  {a:4,b:5,kind:"local",t:"push_frame(0x0507) → g_evq → drain_events",d:"src/client_gtk.c:508 → :253 → :3268。收帧的是接收方的 worker，但建会话、上屏、确认全部在它的主线程里做。"},
+  {lane:5,t:"msg_item_show：入库成功才确认",d:"src/client_gtk.c:2314。session_get 建会话、追加一行，最后一句无条件 ack_offline(offline ? 0x0203 : 0x0504, msg_id)（:2367）；会话表满了拿不到槽就在 :2350 return，<b>故意不确认</b>，离线行留在库里等下次同步重投。"},
+  {a:5,b:4,kind:"local",t:"ack_offline → enqueue → g_outq",d:"src/client_gtk.c:2367 → :1065 → :315。确认帧同样要回到 worker 那一轮才发出去，所以「已落库」与「服务端已删离线行」之间天然差着 20～70 ms。"},
+  {a:4,b:2,kind:"req",f:"RECV_ACK",t:"逐条确认。服务端 on_offline_ack 直接 store_offline_ack 删掉 v2_offline 那行；重复或不存在只 LOGW，绝不回错（src/server.c:637）"},
+  {phase:"② 群聊：一份消息，N 行离线"},
+  {a:1,b:2,f:"GROUP_SEND",t:"gid + client_msg_no + content"},
+  {lane:2,t:"群聊只看群成员，不看好友关系",d:"store_group_get → store_group_member_role(gid,我) &lt;0 → RC_NO_PERMISSION；然后 store_group_members 取全员，剔除自己得到 recipients（src/server.c:1315）。上限 CCP_MAX_GROUP_SIZE=512。"},
+  {a:2,b:3,kind:"db",f:"GROUP_SEND",t:"INSERT 一次 v2_message（一行）+ 对每个不在线的收件人 INSERT 一行 v2_offline（多行共用同一 msg_id）"},
+  {a:2,b:1,f:"GROUP_ACK",t:"同一个 msg_id 回给发送方"},
+  {a:2,b:4,kind:"push",f:"GROUP_DELIVER",t:"for 循环逐个 deliver_chat；某人离线只是 send_to_user 找不到连接，不影响其他人"},
+  {phase:"③ 登录后补离线：游标分页"},
+  {lane:0,t:"handle_login_resp 之后 request_offline(0)",d:"src/client_gtk.c:2496-2499，只有 0x0102 的 tag 0x09 has_offline=1 才发。limit 取固化的 OFFLINE_BATCH=50（:1059），游标存在 g_offline_cursor（:3144）。"},
+  {a:1,b:2,f:"OFFLINE_REQ"},
+  {a:2,b:3,kind:"db",f:"OFFLINE_REQ",t:"store_offline_fetch(src/store_mysql.c:2612)：v2_offline JOIN v2_message ON msg_id WHERE user_id=? AND msg_id&gt;cursor AND expire_ms&gt;now ORDER BY msg_id ASC LIMIT n+1"},
+  {a:2,b:1,f:"OFFLINE_RESP",t:"list&lt;msg_item&gt; + 0x03 has_more + 0x04 next_cursor"},
+  {lane:0,t:"翻页：客户端不做死循环判断",d:"has_more=1 就无条件 request_offline(next)（src/client_gtk.c:3142-3145）。不空转的保证在服务端那句 next = sent ? batch[sent-1].msg_id : cursor（src/server.c:638）：只要一页装得下至少一条，游标必然前进；单条上限 8192 B 远小于 0xD000 的页预算，所以恒成立。"},
+  {a:1,b:2,kind:"req",f:"RECV_ACK",t:"入库即确认，离线行随之删除——这就是「至少一次」的收口处"},
+  {lane:2,t:"0x0203 与 0x0504 汇到同一个 on_offline_ack（src/server.c:2192 / :2210 → :646）",d:"服务端把 0x0203（src/server.c:2192）和 0x0504（:2210）注册到同一个 on_offline_ack（:646）：两条命令字进来都只是 store_offline_ack 删那一行，重复或不存在的 msg_id 只 LOGW、绝不回错。<b>Linux 端真的会发 0x0203</b>——<code>msg_item_show</code> 末尾按这条消息是不是离线补投来的二选一（src/client_gtk.c:2367）：实时投递走 0x0504，登录后同步下来的离线行走 0x0203。"}
+ ],
+ machines:[
+  {t:"一条消息在服务器的一生",
+   rail:[["（未落库）","仅在发送方内存里"],["已入库","v2_message 一行"],["待投","v2_offline 每收件人一行"],["已确认","离线行已删","terminal"],["过期回收","7 天未确认","bad"]],
+   edges:[
+    ["（未落库）","已入库","store_msg_deliver 事务内 INSERT","此刻它对任何人都不存在；msg_id = AUTO_INCREMENT，<b>天然就是排序键</b>"],
+    ["已入库","待投","同一事务里 offline_insert_rows","expire_ms = now + 7×24h。在线的人也会拿到行——不，只有发送时判断为离线的收件人才插（send_to_user 之前先算）"],
+    ["已入库","已确认","在线实时推送 + 0x0504","实时投递的确认同样调 store_offline_ack；库里没这行时返回 STORE_NOT_FOUND，只 LOGW（src/server.c:654）"],
+    ["待投","已确认","接收方登录拉取并入库成功","逐条 0x0504 → DELETE FROM v2_offline WHERE user_id=? AND msg_id=?"],
+    ["待投","过期回收","expire_files / store_offline_purge（src/store_mysql.c:2691）","服务端每秒 tick 顺带清理；过期消息<b>永久丢失</b>，没有任何通知"],
+    ["已确认","待投","（无路径）","确认是不可逆的。一旦删除，重连也拿不回来——客户端必须自己存历史" ]
+   ],
+   note:"投递语义是<b>至少一次</b>：服务器在收到 0x0504 之前会一直重投，客户端靠 msg_id 去重（handle_message_list）。表里没有 seq、没有已读位、没有撤回命令——「已读」根本不存在于这个协议中。"},
+  {t:"发送侧 client_msg_no 幂等判定",
+   rail:[["新号","库里没有 → 正常插入"],["复用旧 msg_id","同号且 conv/type/content 全等","terminal"],["IDEM_CONFLICT","同号但内容不同","bad"]],
+   edges:[
+    ["新号","（写入成功）","INSERT 后拿到 msg_id","返回 0 → 服务端才 deliver_chat 实投"],
+    ["新号","复用旧 msg_id","INSERT 撞 uk_message_idem（ER_DUP_ENTRY）","回滚后重查并走 idem_hit，返回 1 → 回 RC_OK 但<b>不再投递</b>"],
+    ["新号","IDEM_CONFLICT","client_msg_no 相同但 conv_id/msg_type/content 任一不同","idem_hit 返回 5 → RC_BAD_PARAM。这是「客户端把号用乱了」的唯一暴露方式"],
+    ["任意","新号","重连后重发同一条","因为号是随机 u64 且由发送方生成，重发天然幂等——这是本实验里唯一真正的重传保护" ]
+   ],
+   note:"因为客户端「等 ACK 才上屏」，重复发送在界面上表现为一条消息（幂等复用旧 msg_id），但服务端<b>不会二次投递</b>给收件人（r==1 时跳过 deliver_chat）。这个取舍换来的是「绝不重复显示」，代价是「ACK 丢失后的重发对收件人来说可能永远收不到」——只能靠离线队列补，而离线队列只在首次插入时写过。"}
+ ]},
+
+/* ---------------- ⑥ 文件传输 ---------------- */
+{id:"file", nav:"⑥ 文件传输", sub:"offer · 停等 · 断点 · 三方校验",
+ title:"文件传输：服务器中转，进度只认数据库里那两个 offset",
+ lead:"mode 只有 FM_RELAY 一种：文件先进服务器缓存（data/files/upload_%016llx.bin），再由服务器推给接收方。整条链路只有四个数字重要——file_size、upload_offset、download_offset、state，它们全部存在 v2_file 里，不在任何一方客户端。",
+ lanes:[["发送方 · GTK 主线程","src/client_gtk.c:3268，file_t 槽与状态机都在这儿"],["发送方 · worker 线程","worker_main :452：fd 与 fopen 全归它"],["服务端 server.c","g_downloads 内存表 + 缓存文件"],["MySQL","v2_file（权威进度）"],["接收方 · worker 线程","对端：收帧、读盘、写盘"],["接收方 · GTK 主线程","对端：记录槽位、决定 ACK 与第三次校验"]],
+ overview:[
+  {h:"三方 SHA-256：谁算、什么时候算、不一致会怎样",
+   html:'<table><tr><th>#</th><th>谁算</th><th>时机</th><th>用途</th></tr><tr><td class="hex">1</td><td>发送方客户端</td><td>offer 之前，worker_hash（src/client_gtk.c:374）在 worker 线程里分块 fread 增量计算</td><td>作为声明值随 0x0601 上行，并入库 v2_file.file_digest</td></tr><tr><td class="hex">2</td><td>服务端</td><td>收到 FILE_COMPLETE 时，sha256_file（src/server.c:1441）从磁盘重读整个缓存，同时核对总字节数 == file_size</td><td>三方比对：重算 == 声明 == 入库值，任一不等 → abort_file(FA_DIGEST) + 删缓存</td></tr><tr><td class="hex">3</td><td>接收方客户端</td><td>最后一块落盘后，worker 再算一遍</td><td>与 file_item 的 digest 比对，通过才进 XFER_DONE</td></tr></table><div class="note"><b>为什么要算三遍。</b>校验 1 让服务端知道「应该得到什么」；校验 2 证明「服务器确实收到了完整正确的东西」——这一步之前接收方绝对拿不到 FS_READY；校验 3 证明「接收方拿到的是服务器确认的那份」。任何一次不一致都是整单失败，没有“尽力而为”的降级路径。</div>'},
+  {h:"停等窗口：为什么 window 字段存在却恒为 1",
+   html:'<pre>发送侧（一个 file_t 槽 · 一个 in_flight）      接收侧（同一张表的另一角色槽）\n  f-&gt;in_flight = 1 ── 一块在读/上传 ──  f-&gt;in_flight = 1 ── 一块在写盘 ──\n  handle_file_data_ack()（src/client_gtk.c:1834）\n    → f-&gt;offset = ACK 里的 offset（:1858） → file_upload_step()（:1349） → push_io(IO_READ)\n  写盘结果由 handle_io(IO_WRITE)（:2223）消费：落盘成功才 enqueue(FILE_DATA_ACK)</pre><table><tr><th>约束</th><th>位置</th><th>违反时</th></tr><tr><td>上传 offset 必须<b>精确等于</b>库里 upload_offset</td><td class="loc">src/server.c:1747</td><td>RC_FILE_OFFSET（不回错误进度，等客户端 resume）</td></tr><tr><td>块长 ≤ CCP_CHUNK_SIZE = 60000</td><td class="loc">src/server.c:1747</td><td>RC_FILE_OFFSET</td></tr><tr><td><code>(last != 0) == (end == file_size)</code> 必须成立</td><td class="loc">src/server.c:1743</td><td>RC_FILE_OFFSET —— last 标志与字节数必须自洽</td></tr><tr><td>offset + dlen ≤ file_size</td><td class="loc">src/server.c:1747 + chk_file_upload_offset</td><td>RC_FILE_OFFSET；即使代码有 bug，MySQL 的 CHECK 也拦住脏进度</td></tr><tr><td>下载块由服务端<b>主动推</b>，接收方不请求</td><td class="loc">src/server.c:1866</td><td>resume 应答发完立刻 send_file_chunk 推第一块</td></tr></table><p class="small">CCP_WINDOW_DEF=1 与 TLV 的 16 位长度字段是同一件事的两面：一条帧装得下一个块，一次只允许一条在飞，所以不需要乱序、不需要块序号、不需要重传定时器——只需要「offset 对不对」。</p>'},
+  {h:"断点续传的不对称设计",
+   html:'<pre>FILE_RESUME_REQ(direction=FD_DOWNLOAD, 0x03 保存路径, 0x04 local_have)\n   if (local_have &amp;&amp; local_have &lt; f.download_offset)\n       store_file_set_download(fid, local_have, …);   // 只允许<b>回退</b>\n   // local_have &gt; 库里 offset ？忽略，按服务端记录续传\n   // 未携带 0x04 ？视为不声明，按服务端记录续传</pre><div class="note"><b>宁可重传覆盖，也不能让文件永远续不上。</b>如果允许接收方声明更大的进度，一个谎报（或本地文件被截断后仍报旧值）就会让服务端跳过中间一段字节，产出一个<b>大小正确但内容错误</b>的文件，而第三次 SHA-256 校验只能告诉你“失败了”，救不回来。回退则只是浪费一点带宽。</div><p class="small">另一处相关局限：内存表 <code>g_downloads[]</code> 记录了服务端已推出去的 sent_end，用于校验接收方 ACK 的 offset（src/server.c:1880）。<b>服务端重启会丢掉它</b>，此时任何在途下载的第一个 ACK 都会得到 RC_FILE_OFFSET（src/server.c:1931），客户端据此重新 resume —— 数据库里的 download_offset 才是真相，恢复是自动的。</p>'}
+ ],
+ steps:[
+  {phase:"① 摘要先行：offer 之前先证明我知道文件长什么样"},
+  {lane:0,t:"UI 选文件 → 占槽 → 投 IO_HASH",d:"on_file_clicked（src/client_gtk.c:3836）先要求当前会话是好友或群（:3846-3858-3750），弹 GTK 选择框；选完按会话分流：群 → file_offer_group（:3866 → :1405），私聊 → file_offer（:3867 → :1393）。两条入口最后都汇到 file_start（:1362）：stat 确认是普通文件且 ≤ CCP_MAX_FILE_SIZE=100 MiB（:1367-1374-1317），<b>先按同名找回旧槽</b>（:1375）否则才抢空槽，置 stage=XFER_WAIT（:1383），再 push_io(IO_HASH)（:1388）。MAX_FILES=16 个槽（:191），每槽装 fid / outgoing / peer / conv_type / gid / member_state / name / path / size / digest / offset / state / stage / paused / in_flight / last_move（:198-216-216）。"},
+  {a:0,b:1,kind:"local",t:"push_io(IO_HASH, 槽号, fid=0, path, 0, size) → g_ioq",d:"src/client_gtk.c:1388 → :292 → :307。哈希、读块、写块三件重活都从这条队列交给 worker，而 worker <b>每轮只做一件</b>（:485-489-476）。"},
+  {lane:1,t:"worker 分块算 SHA-256",d:"worker_hash（src/client_gtk.c:374）在 worker 线程里 16 KiB 增量 fread+sha256_update（:384-394-385），主线程全程不碰文件；<b>末尾还会核对总字节数 == 声明 want</b>（:395），文件中途被改就直接判失败。算完 push_io_done（:358）把 32 B 摘要作为 EV_IO 投回主线程的 g_evq。"},
+  {a:1,b:0,kind:"local",t:"push_io_done → EV_IO 进 g_evq",d:"src/client_gtk.c:358 → :370。32 B 摘要被当作 <code>e-&gt;body</code> 投回主线程，所有权交给 drain_events 统一 g_free（:3280）。"},
+  {lane:0,t:"handle_io(IO_HASH) → 发 offer",d:"src/client_gtk.c:2136。第一道闸门是按 io_index 取槽、再用 <code>f-&gt;fid != e-&gt;io_fid</code> 丢弃迟到结果（:2141，Linux 端用 fid 取代 Windows 端的 hash_token）；发送槽此时 fid 还是 0，于是认定这是首次摘要：存下 32 B、stage=XFER_OFFERING（:2154），组 0x0601 后 enqueue(CMD_FILE_OFFER_REQ)（:2167）。<b>本端不登记任何 seq 槽</b>，应答全靠命令字找回。"},
+  {a:1,b:2,f:"FILE_OFFER_REQ",t:"0x01 to_uid / 0x02 文件名 / 0x03 size / 0x04 digest(32B) / 0x05 mode"},
+  {lane:2,t:"offer 的五道闸门",d:"src/server.c:1517。参数与 mode → size ≤ 100 MiB（RC_FILE_TOO_LARGE）→ <b>必须互为好友</b>（RC_NOT_FRIEND）→ 接收方 pending 数 &lt; CCP_MAX_FILE_ITEMS=64（RC_BUSY）→ make_file_path 生成随机文件名。"},
+  {a:2,b:3,kind:"db",f:"FILE_OFFER_REQ",t:"store_file_create（src/store_mysql.c:2733）：INSERT v2_file，state=FS_UPLOADING，expire=now+24h"},
+  {lane:2,t:"立刻建空缓存文件",d:"fopen(path,\"wb\") 失败 → 记录置 FS_ABORTED + RC_FILE_STORAGE（src/server.c:1586）。先占坑再传，避免库里出现指向不存在路径的任务。"},
+  {a:2,b:1,f:"FILE_OFFER_RESP",t:"0x02 file_id —— 拿到 fid 才开跑"},
+  {lane:0,t:"handle_file_offer_resp()",d:"src/client_gtk.c:1720。此刻本地还没有 fid，只能靠 file_offering_slot() 认「唯一一个 fid==0 且 stage==XFER_OFFERING 的发送槽」（:1724 → :1258）；记下 fid、<b>直接 stage=XFER_UPLOADING 并立刻 file_upload_step</b>（:1732 → :1743）。源码注释写得很直白：「不等接收方同意：先把整份文件传进服务端缓存」（:1732）。"},
+  {a:2,b:4,kind:"push",f:"FILE_OFFER_NOTIFY",t:"0x0603 带完整 file_item；接收方离线则什么都不发，等它登录后用 FILE_PENDING_REQ 自取"},
+  {phase:"② 接收方决定：拒绝才改状态"},
+  {lane:5,t:"file_record → 用户点「接收」",d:"src/client_gtk.c:1605 是 0x0603 / 0x0612 共用的记录解析：按 from_uid==我 判方向（:1630），抄下 state／upload_offset／download_offset／digest（:1646-1647-1584）。服务端还停在 FS_UPLOADING 时接收方只写一行「上传完成后可接收或拒绝」（:1681-1686-1623），<b>既不表态也不下载</b>；只有 state 已是 FS_READY／FS_DOWNLOADING，操作列才允许点击（file_can_decide :2039-2042-1969）。点「接收」→ file_save_dialog（:1558）；注意 :1528：对话框回调只带 fid，回来时要重新 file_find，因为对话框开着的那几秒里槽位可能已被对端中止抹掉。"},
+  {a:4,b:2,f:"FILE_ACCEPT_REQ"},
+  {lane:2,t:"accept=1 不改 state，只做转发",d:"src/server.c:1628：校验 to_uid==我 且 state 不是 COMPLETED/ABORTED，然后回 RC_OK，再用 next_seq() 把同一个命令字推给发送方。只有 <b>拒绝</b>才写库：set_state(FS_ABORTED) + remove(path) + RC_FILE_REJECTED + 通知发送方。"},
+  {a:4,b:2,kind:"resp",f:"FILE_ACCEPT_RESP",t:"接收方这一侧<b>不等这条应答</b>：request_file_accept（:1478）发完 0x0604 就当场把 stage 推到 XFER_ACCEPTED（:1487），若服务端已 FS_READY/FS_DOWNLOADING 紧接着 file_download_begin（:1545-1547-1488），否则停在这里等第二次 0x0603 由 file_record :1690 接手"},
+  {a:2,b:1,kind:"push",f:"FILE_ACCEPT_RESP",t:"给发送方的推送：同一个命令字、新 seq"},
+  {lane:0,t:"handle_file_accept_resp()",d:"src/client_gtk.c:1747。先 file_find(fid, 1)（:1756）：命中就只写一行「对方已同意接收」（:1760），<b>不改 stage</b>，因为上传早在 0x0602 之后就跑起来了；没命中再 file_find(fid, 0)（:1763）按接收方身份处理，RC_FILE_REJECTED 写「已拒绝」，其余错误才 file_fail（:1767）——源码注释：「0x060B 既是我发 0x0604 的应答，也是服务端在对方同意后推给我的通知，只能按 fid+角色分」（:1756）。"},
+  {phase:"③ 上传：严格停等，先落盘再落库再确认"},
+  {a:1,b:2,f:"FILE_RESUME_REQ",t:"direction=FD_UPLOAD，问服务器「我该从哪儿开始」"},
+  {a:2,b:3,kind:"db",f:"FILE_RESUME_REQ",t:"store_file_get(src/store_mysql.c:2784) 读权威 upload_offset"},
+  {a:2,b:1,f:"FILE_RESUME_RESP",t:"0x04 offset + 0x05 window=1 + 0x06 服务端时间"},
+  {a:1,b:2,f:"FILE_DATA",t:"一块 ≤60000 B，last 标志写在头里"},
+  {lane:0,t:"file_upload_step()：停等窗口的唯一发令员",d:"src/client_gtk.c:1349。先置 in_flight=1（:1355）再 push_io(IO_READ)（:1357）；worker 侧 worker_read（:405）fseeko+fread 取一块，主线程的 handle_io 在 IO_READ 分支里确认 stage 仍是 XFER_UPLOADING（:2209）才 enqueue(CMD_FILE_DATA)（:2218）。整条链上 file_upload_step 只有三个调用点：0x0602 之后（:1743）、0x060A 之后（:1798）、0x0606 之后（:1871），且后两处进函数前 in_flight 都已被清成 0（:1794 / :1856）——所以任何时刻最多一块在飞；0x060A 里那个 window 字段读出来了（:1783）却没人拿它放宽流水线。"},
+  {a:2,b:3,kind:"db",f:"FILE_DATA",t:"先落盘，再 UPDATE upload_offset"},
+  {lane:2,t:"服务端写缓存：四步全成才算收下",d:"fopen(path, offset==0?&quot;wb&quot;:&quot;r+b&quot;) → fseeko + fwrite + fflush + fclose <b>四步全成</b>（src/server.c:1768-1781），之后才 store_file_set_upload(end)（src/store_mysql.c:2845）。任一步失败直接回 RC_FILE_STORAGE（:1707 / :1720），库里的进度原地不动。"},
+  {a:2,b:1,f:"FILE_DATA_ACK",t:"0x03 offset=end：服务端说了算"},
+  {lane:0,t:"handle_file_data_ack()",d:"src/client_gtk.c:1834。先卡「!in_flight 或 stage!=XFER_UPLOADING 就直接 return」（:1855），再用服务端给的 offset<b>覆盖</b>本地计数（:1858），最后 file_upload_step（:1871）发下一块——停等窗口的闸门其实是 in_flight 这一个标志。"},
+  {lane:0,t:"循环直到 last=1 且 offset == size",d:"offset≥size 时 file_upload_step 不再读块，直接改发 FILE_COMPLETE（:1353 → :1333）。任何一步 IO 失败都不重试、不排队：handle_io 开头 io_ok==0 就 file_fail（:2142-2146-2070），而 <b>file_fail 只是写一行会话提示再 memset 掉整槽</b>（:1320 → :1327 → :1281），槽位当场归还。断线也只是 g_files 整表作废；服务端的 upload_offset 仍然躺在库里，重新登录后由 0x0612 记录把本地路径接回去（见状态机 XFER_TOUPLOAD）。这就是「无超时重传」的真实含义。"},
+  {a:1,b:2,f:"FILE_COMPLETE",t:"再发一次声明摘要，防中途被替换"},
+  {lane:2,t:"服务端重算全文件摘要",d:"sha256_file（src/server.c:1441）从磁盘重读，边读边核对总字节数——多一个字节都算失败。三方比对通过才 UPDATE state=FS_READY。"},
+  {a:2,b:3,kind:"db",f:"FILE_COMPLETE",t:"通过 → FS_READY；不通过 → abort_file(FS_ABORTED, FA_DIGEST) + remove(缓存) + 通知双方"},
+  {a:2,b:1,f:"FILE_COMPLETE_RESP",t:"0x03 服务端摘要 / 0x04 state"},
+  {lane:0,t:"发送方只判 rc，不跟自己那份摘要比",d:"handle_file_complete_resp（src/client_gtk.c:1892）通过就 state=0x04、stage=XFER_SENTDONE（:1895-1896-1826）。注意 :1888 那句 <code>(void)calc</code>——<b>发送方并没有把服务端重算的摘要跟自己那份比一次</b>，它信的是服务端；真正在收货方机器上算的那次在 ④ 末尾。"},
+  {a:2,b:4,kind:"push",f:"FILE_OFFER_NOTIFY",t:"<b>同一个 0x0603，state 换成 FS_READY 再推一次</b>（src/server.c:1985 → 1354）——这是接收方开始下载的发令枪"},
+  {phase:"④ 下载：服务端推，接收方确认才前进"},
+  {lane:5,t:"file_download_begin()",d:"src/client_gtk.c:1442。路径已定（用户刚选好）就沿用；没定则按 --recv-dir &gt; 上次目录 &gt; ~/Downloads 落盘，同名文件由 pick_unique_path 加 (1)(2)（:1448-1464-1404）。stat 出 local_have（:1466）→ FILE_RESUME_REQ(FD_DOWNLOAD, 路径, local_have)（:1473），stage=XFER_DOWNLOADING（:1477）——注意是<b>先置状态再等应答</b>，因为服务端应答发完就会立刻推第一块"},
+  {a:4,b:2,f:"FILE_RESUME_REQ"},
+  {a:2,b:3,kind:"db",f:"FILE_RESUME_REQ",t:"必要时 store_file_set_download 回退进度（只在 local_have 更小时，src/server.c:2084）+ state=FS_DOWNLOADING"},
+  {a:2,b:4,f:"FILE_RESUME_RESP",t:"应答发完就立刻推第一块，不等对方请求"},
+  {a:2,b:4,f:"FILE_DATA",t:"send_file_chunk（src/server.c:1840）读缓存一块下发，并在 g_downloads 登记 sent_end=offset+want"},
+  {lane:4,t:"worker 写盘：四步全成才算成功",d:"worker_write（src/client_gtk.c:428）按 offset==0 选 wb / r+b，fseeko+fwrite+fflush+fclose 任一失败就 ok=0；in_flight=1 保证同一时刻只有一块在写。<b>写成功才发 ACK</b>（handle_io IO_WRITE :2223），失败直接 file_fail（:2143）"},
+  {a:4,b:5,kind:"local",t:"EV_IO(IO_WRITE) 回到主线程，才组得出 0x0606",d:"src/client_gtk.c:3278 → :2223 → :2234。写盘成功的唯一证据就是 worker 投回的那条 EV_IO：<b>没落盘就绝不 ACK</b>，服务端因此把进度停在原地。"},
+  {a:4,b:2,f:"FILE_DATA_ACK",t:"offset=已落盘位置。服务端先校验 offset == 内存 sent_end（src/server.c:1927），再 store_file_set_download 落库（:1934），然后推下一块"},
+  {a:2,b:4,f:"FILE_DATA",t:"最后一块 last=1"},
+  {lane:5,t:"第三次校验：本地重算摘要",d:"这是唯一一次在真实接收方机器上算 SHA-256，与 file_item 声明值比对（handle_io :2190）→ XFER_VERIFY → XFER_DONE 或 file_fail"},
+  {a:2,b:3,kind:"db",f:"FILE_COMPLETE_RESP",t:"file_download_complete（src/server.c:1806）：FS_COMPLETED + 清 g_downloads 槽 + remove(缓存)"},
+  {a:2,b:4,kind:"resp",f:"FILE_COMPLETE_RESP",t:"同一个命令字（只带前 3 个 tag）告诉接收方「服务端已确认完成」"},
+  {lane:5,t:"handle_file_complete_resp 按角色接管",d:"src/client_gtk.c:1901。找不到发送方槽就当接收方：stage=XFER_VERIFY、in_flight=1、再投一次 IO_HASH（:1904-1907-1837）。Linux 端<b>没有 server_done 标志</b>——「服务端已确认」与「本地已下完」被合并成同一个入口，因为这条帧本来就是服务端在下完最后一块时才发的。"},
+  {a:2,b:1,kind:"push",f:"FILE_DONE_NOTIFY",t:"0x0613 只在<b>发送方在线</b>时才推（src/server.c:1826-1834）"},
+  {lane:0,t:"handle_file_done()",d:"src/client_gtk.c:1938。file_find(fid,1) 命中后分两路：私聊直接 file_drop 归还槽位（:1958），群聊则按 tag 0x03 member 逐人写一行「群成员 X 已下载完」而<b>保留槽位</b>，因为还有别的成员没拿（:1941-1948-1881）。发送方看不到任何“已删除”的细节，私聊缓存紧接着就在 src/server.c:1836 被 remove，群文件要等全员下完才结算（:1835）。"},
+  {phase:"⑤ 异常与回收"},
+  {a:1,b:2,kind:"push",f:"FILE_ABORT",t:"任一方取消：reason=FA_USER。on_file_abort 允许 from_uid 或 to_uid 发起（src/server.c:1974）"},
+  {lane:2,t:"每秒扫描 expire_files()",d:"src/server.c:2261。expire_ms 已过而仍未 COMPLETED → store_file_set_state(FS_ABORTED) + 删缓存 + 通知双方（FA_TIMEOUT）。每次 activity 会顺带续期 24 h，长时间挂着的传输不会中途过期。"}
+ ],
+ machines:[
+  {t:"服务端权威状态 v2_file.state（FS_*）",
+   rail:[["FS_UPLOADING","0 · 发送方正在往服务器传"],["FS_READY","1 · 缓存完整且校验通过"],["FS_DOWNLOADING","2 · 正在推给接收方"],["FS_COMPLETED","3 · 接收方拿到完整文件","terminal"],["FS_ABORTED","4 · 失败 / 拒绝 / 过期","bad"]],
+   edges:[
+    ["（无记录）","FS_UPLOADING","FILE_OFFER_REQ 通过全部闸门","store_file_create；同一事务后立刻建空缓存文件"],
+    ["FS_UPLOADING","FS_UPLOADING","FILE_DATA 每块","store_file_set_upload(end, FS_UPLOADING)——state 不变，只有 offset 前进"],
+    ["FS_UPLOADING","FS_READY","FILE_COMPLETE 且三方摘要一致","src/server.c:1954 然后 0x0603(state=READY) 推给接收方"],
+    ["FS_UPLOADING","FS_ABORTED","校验失败 / 存储失败 / 接收方拒绝 / 24 h 过期","abort_file（src/server.c:1507）统一收尾：写状态 + remove(path) + 清 g_downloads + 通知"],
+    ["FS_READY","FS_DOWNLOADING","FILE_RESUME_REQ(FD_DOWNLOAD)","on_file_resume src/server.c:2069"],
+    ["FS_DOWNLOADING","FS_COMPLETED","download_offset == size","file_download_complete（:1730）→ 删缓存 → 0x060C + 0x0613"],
+    ["FS_READY","FS_READY","接收方长时间不下载","过期或被发送方 abort；已校验通过的缓存仍会被删，需要重发整个文件"],
+    ["FS_COMPLETED / FS_ABORTED","任意","FILE_ACCEPT_REQ 再次到达","src/server.c:1665 直接拒绝 RC_NO_FILE——终态不可逆"]
+   ],
+   note:"state 只有服务器能写。两个客户端各自的 stage 是它的<b>本地投影</b>，随时可以在重连后用 FILE_RESUME_REQ / FILE_PENDING_REQ 重建——这正是断点续传能工作的根本原因：进度不在客户端手里。"},
+  {t:"本端进度 XFER_*（枚举 src/client_gtk.c:194-195，10 个名字、9 个可达）",
+   rail:[["XFER_WAIT","0 · 刚占槽，摘要在 worker 里算"],["XFER_OFFERING","1 · 已发 0x0601，等服务端给 fid"],["XFER_TOUPLOAD","2 · 续传：摘要刚核完，还没发 0x0609"],["XFER_UPLOADING","3 · 停等传块"],["XFER_SENTDONE","4 · 整份已在服务端就绪"],["XFER_ACCEPTED","5 · 接收方已表态，等／准备下载"],["XFER_DOWNLOADING","6 · 服务器正在推块"],["XFER_VERIFY","7 · 落盘完毕，本地算摘要"],["XFER_DONE","8 · 摘要一致","terminal"],["XFER_DEAD","9 · 只有声明，全仓库无人赋值","bad"]],
+   edges:[
+    ["（无槽）","XFER_WAIT","on_file_clicked（:3836）→ file_offer／file_offer_group → file_start","file_named_slot 先按同名复用旧槽（:1375 → :1270），置 stage=XFER_WAIT（:1383）、push_io(IO_HASH)（:1388）。<b>私聊与群聊走的是同一条入口</b>，群聊多带 0x06 conv_type + 0x07 gid（:2157-2159-2083）"],
+    ["XFER_WAIT","XFER_OFFERING","EV_IO 回来，io_kind==IO_HASH 且 f-&gt;fid == 0（handle_io :2151-2152-2076）","存下 32 B 摘要、stage=XFER_OFFERING（:2154）、组帧并 enqueue(CMD_FILE_OFFER_REQ)（:2167）。<b>这一步没有任何 seq 登记</b>——槽位靠「唯一一个 fid==0 的发送槽」被找回（:1258）"],
+    ["XFER_OFFERING","XFER_UPLOADING","FILE_OFFER_RESP 带回 file_id（handle_file_offer_resp :1720）","记下 fid、state=FS_UPLOADING、stage=XFER_UPLOADING（:1730-1732-1667），随即 file_upload_step（:1743）。注释原文：「不等接收方同意：先把整份文件传进服务端缓存」（:1732）"],
+    ["XFER_UPLOADING","XFER_UPLOADING","FILE_DATA ↔ FILE_DATA_ACK","两处闸门保证只有一块在飞：IO_READ 分支要求 stage==XFER_UPLOADING（:2209），ACK 分支要求 in_flight &amp;&amp; stage==XFER_UPLOADING（:1855）；ACK 里服务端给的 offset <b>覆盖</b>本地计数（:1858）"],
+    ["XFER_UPLOADING","XFER_SENTDONE","offset ≥ size → file_upload_step 改发 FILE_COMPLETE（:1353 → :1333）","<b>发完 0x0606 就地置 XFER_SENTDONE</b>（:1344），不等服务端重算——Linux 端没有 Windows 那个「等服务端校验」的中间态"],
+    ["XFER_SENTDONE","XFER_SENTDONE","FILE_COMPLETE_RESP（:1892）","rc==RC_OK 才把 state 换成 0x04、写一行「服务端重算 SHA-256 通过」（:1895-1898-1828）。这一步只是<b>确认</b>，不是迁移"],
+    ["（重登后任意）","XFER_TOUPLOAD","0x0612 记录里 state 仍是 FS_UPLOADING，而本地路径靠 file_named_slot 接回来了（:1651-1660-1597）","stage=XFER_TOUPLOAD 并<b>再投一次 IO_HASH</b>（:1662）——续传前必须证明本地还是当年那一份。这一步还要求 g_authed（:1661），否则只挂状态不发摘要任务"],
+    ["XFER_TOUPLOAD","XFER_UPLOADING","IO_HASH 回来时 f-&gt;fid 已存在 → 与槽内 digest 比对（:2176）","一致才发 FILE_RESUME_REQ(FD_UPLOAD)（:2185），:2187 又写一次 XFER_TOUPLOAD，真正的 XFER_UPLOADING 要等 0x060A 按 direction 落定（:1796）。摘要不符直接 file_fail「本地文件与要约摘要不一致，不能续传」（:2177）——宁可失败也不能拿另一个文件接着传"],
+    ["（无槽）","XFER_ACCEPTED","接收方点「接收」→ file_save_dialog（:1558）→ file_save_response（:1515）","request_file_accept 发完 0x0604 就<b>当场</b>置 XFER_ACCEPTED（:1491），不等服务端应答。若服务端已 FS_READY／FS_DOWNLOADING，紧接着 file_download_begin（:1549-1551-1488）"],
+    ["XFER_ACCEPTED","XFER_DOWNLOADING","file_download_begin（:1437）发 FILE_RESUME_REQ(FD_DOWNLOAD) 时置位（:1474），或 0x060A 的下载方向（:1796）","服务端应答发完立刻推第一块（src/server.c:1866），所以客户端必须<b>先</b>把状态准备好，否则 handle_file_data 的 stage 校验（:1819）会把第一块判成不一致而中止"],
+    ["XFER_DOWNLOADING","XFER_DOWNLOADING","收到一块 FILE_DATA，五道条件全过（handle_file_data :1811-1823-1759）","置 in_flight=1（:1824）后 push_io(IO_WRITE)（:1826）；<b>worker 写盘成功才回 FILE_DATA_ACK</b>（handle_io :2219-2231-2158），所以 ACK 里的 offset 永远代表已经落盘的字节"],
+    ["XFER_DOWNLOADING","XFER_ACCEPTED","下载方向的 FILE_DATA_ACK 带 rc != RC_OK，即 RC_FILE_OFFSET（:1843-1848-1783）","清 in_flight 并<b>回退到 XFER_ACCEPTED</b>，写「下载被服务端暂停…重新登录后可从待处理文件续传」。典型成因是服务端重启丢了 g_downloads[]。注意客户端<b>不重发、不纠错</b>，这个退路其实是空的"],
+    ["XFER_DOWNLOADING","XFER_VERIFY","0x060C 的第二个身份：接收方的下载完成通知（:1897）","stage=XFER_VERIFY、in_flight=1、投 IO_HASH（:1900-1903-1837）——这就是第三次 SHA-256"],
+    ["XFER_VERIFY","XFER_DONE","本地摘要 == file_item.digest（:2190）","置 XFER_DONE + state=FS_COMPLETED（:2194-2195-2123）、写「已保存 … 到 …」与状态栏「文件接收完成」，然后 file_drop 归还槽位（:2199）"],
+    ["任意","（槽位消失）","file_fail（:1316）：应答 rc!=RC_OK（:1725 / :1755 / :1764 / :1788 / :1853 / :1890 / :1899）／IO 失败（:2137-2139-2069）／摘要不一致（:2173 / :2191）","写一行 file_say 然后 memset 整槽（:1323 → :1278）。<b>失败不是状态，是一次删除</b>"],
+    ["任意","（槽位消失）","0x0607 FILE_ABORT 通知（:1914 先按发送方找，再按接收方找）","只写一行「传输中止：原因」+ file_drop（:1917-1918-1852），群文件与私聊同一条路径"],
+    ["任意在途","（槽位消失）","<b>本端 20 秒没有进度变化</b>：file_tick 每 2 s 扫一遍 g_files（src/client_gtk.c:4438 → :1963）","in_flight 且 now-last_move&gt;20000 就清标志 + file_drop（:1971-1975-1902），<b>且不发 0x0608</b>——注释写得很清楚：服务端记录留在库里，重新登录还能续传（:1963-1964-1889）"]
+   ],
+   note:"发送与接收共用同一个 XFER_* 枚举、同一张 <code>g_files[16]</code>，靠 <code>outgoing</code> 字段（:201）区分方向——Windows 端那套 LFS_/RFS_ 分段值域在这里不存在。代价是 <code>file_find(fid, outgoing)</code>（:1227）每个调用点都必须把角色传对，全文件 12 处调用里有 9 处把角色写成常量 1 或 0，传错就会拿发送方的槽去接接收方的块。更要紧的是<b>「失败」在 Linux 端不是一个状态而是一次删除</b>：file_fail 写完一行会话提示就 memset 整槽，XFER_DEAD 从定义至今没被赋过值（全仓库唯一出现处是 :195），stage_text（:1990-2009-1936）也压根不认识它。所以传输列表里不会有红色失败行，失败的证据只留在会话消息里；而 XFER_WAIT 与 XFER_DEAD 一样落进 default 分支，界面统一显示成「等待中」。"}
+
+ ]},
+
+/* ---------------- ⑦ 客户端双线程 ---------------- */
+{id:"threads", nav:"⑦ 客户端双线程", sub:"GTK 主线程 · worker 线程 · 三条 GAsyncQueue",
+ title:"客户端双线程：三条队列把界面与 socket 隔开",
+ lead:"整个客户端只有两个线程，也只有 <b>一个</b>线程创建点。GTK 主线程持有全部业务状态却从不碰 socket；worker 线程持有 fd 与文件句柄却从不改界面。两者之间只有三条 GAsyncQueue、一把只护主机与端口的互斥锁，和四个 volatile 开关。本页把这条交接链完整画出来——前面六个模块里每一个「点了却没反应」都卡在其中某一环。",
+ lanes:[["GTK 主线程","gtk_main :4459 ＋ drain_events :3268，唯一改业务状态的地方"],["三条 GAsyncQueue","g_outq :244 ／ g_ioq :236 ／ g_evq :245，全部无上限"],["worker 线程","worker_main src/client_gtk.c:452，唯一持有 fd 与 FILE*"],["服务端 · 本地磁盘","9527 TCP ／ 待发送文件与保存路径"]],
+ overview:[
+  {h:"线程创建点只有一个，退出必须 join 回来",
+   html:'<pre>main（src/client_gtk.c）&#10;  ├─ build_ui() / apply_css()                               :4423 / :4424&#10;  ├─ g_outq = g_async_queue_new()                           :4432  主线程 → worker：待发送帧&#10;  ├─ g_evq  = g_async_queue_new()                           :4433  worker → 主线程：四类事件&#10;  ├─ g_ioq  = g_async_queue_new()                           :4434  主线程 → worker：文件 IO 任务&#10;  ├─ net_init()                                             :4435  Linux 分支是空壳 net.c 行 32 &#10;  ├─ g_timeout_add(50,    drain_events, NULL)               :4436  ← 唯一的事件泵&#10;  ├─ g_timeout_add(25000, hb_tick,        NULL)             :4437&#10;  ├─ g_timeout_add(2000,  file_tick,      NULL)             :4438&#10;  ├─ g_timeout_add(500,   xfer_tick,      NULL)             :4439&#10;  └─ pthread_create(&amp;g_worker, NULL, worker_main, NULL)     :4440  ← 全仓库唯一的线程创建点&#10;&#10;gtk_main() 返回（:4459）&#10;  → g_running = 0（:4461）→ pthread_join(g_worker, NULL)（:4462）&#10;  → 手工排空 g_ioq 残留任务（:4464-4467-4355）→ g_async_queue_unref ×3 → net_cleanup</pre><div class="note"><b>为什么退出用 join 而不是用事件。</b>worker 每轮末尾无条件 <code>ms_sleep(20)</code>（src/client_gtk.c:526），所以 <code>g_running</code> 置 0 之后它最迟 20 ms 就从 <code>while (g_running)</code>（:459）掉出去，再来一句 <code>conn_free(&amp;g_conn)</code>（:529）才 return。主线程用 <code>pthread_join</code>（:4462）等它跑完，才第一次可以去动 g_outq/g_evq/g_ioq 本身（:4468-4470-4358）——否则 worker 会在队列被 unref 之后继续 push。<b>没有事件对象要点、没有“叫醒”这一步</b>，20 ms 的睡眠本身就是唤醒机制，这也是它不需要 <code>g_wake_event</code> 那种东西的原因。</div>'},
+  {h:"三条队列 = 两条方向相反的流水线 + 一条 IO 支线",
+   html:'<div class="qflow"><span class="fwd"><b>GTK 主线程</b><i>enqueue :315，全仓库 31 个调用点</i></span><em>─ g_new0 + 深拷贝 body →</em><span class="fwd"><b>g_outq 发帧队列</b><i>out_t{cmd, seq, buf_t body}（:50-54-54）</i></span><em>─ try_pop 取空 →</em><span class="bwd"><b>worker 线程</b><i>:490-497，逐条 conn_send 入 g_conn.tx</i></span><em>─→</em><span class="share"><b>fd</b><i>conn_flush :498 → src/net.c:210</i></span></div><div class="qflow"><span class="fwd"><b>GTK 主线程</b><i>push_io（src/client_gtk.c:292），5 个调用点（:1357/:1331/:1599/:1762/:1837）</i></span><em>─ 拷路径 + 拷待写数据 →</em><span class="fwd"><b>g_ioq 文件任务队列</b><i>iojob_t{kind, index, fid, path, offset, want, data}（:225-234-234）</i></span><em>─ try_pop 取<b>一个</b> →</em><span class="bwd"><b>worker 线程</b><i>src/client_gtk.c:485-489 → worker_io :441</i></span><em>─→</em><span class="share"><b>本地文件</b><i>fopen ／ fread ／ fwrite</i></span></div><div class="qflow"><span class="bwd"><b>worker 线程</b><i>src/client_gtk.c:253 push_frame ／ :269 push_status ／ :283 push_link ／ :358 push_io_done</i></span><em>─ g_new0 + 整帧 body 再拷一次 →</em><span class="bwd"><b>g_evq 事件队列</b><i>ev_t{t, cmd, seq, body, text, up, io_*}（:34-48-48），无上限</i></span><em>─→</em><span class="fwd"><b>GTK 主线程 drain_events</b><i>src/client_gtk.c:3271-3272 一次 while 清空</i></span></div><table><tr><th>方向</th><th>入口</th><th>载荷</th><th>上限</th><th>消费节奏</th></tr><tr><td>主线程 → worker</td><td class="mono">enqueue(cmd, seq, buf_t*)</td><td>命令字 + 序号 + TLV body 深拷贝（:321-325-320）</td><td><b>无</b></td><td>每轮取空（:490）</td></tr><tr><td>主线程 → worker</td><td class="mono">push_io(kind, index, fid, path, offset, want, data, len)</td><td>槽号 + fid + 路径 + 偏移 + 待写分片</td><td><b>无</b></td><td><b>每轮只做一个</b>（:485）</td></tr><tr><td>worker → 主线程</td><td class="mono">push_frame / push_status / push_link / push_io_done</td><td>四类事件，帧体整段再拷一次（:261-262-261）</td><td><b>无</b></td><td>每 50 ms 清空（:4436）</td></tr></table><div class="note"><b>这条不对称是答辩里最值得说的一处取舍。</b>三条队列都不设上限，因此不存在「界面卡住 → 事件队列爆 → 主动断连」这条链；GAsyncQueue 自带互斥与条件变量，入队也不可能失败。代价换到了别处：真正的上限是 <code>conn-&gt;tx</code> 那块发送缓冲，写满时那一帧被<b>静默丢弃</b>，只留一句 push_status 提示（src/client_gtk.c:494）——丢帧不断连，可靠性完全交回给 TCP 和「先落库再 ACK」。</div>'},
+  {h:"内部操作码消失了：线程间只靠两个小枚举区分",
+   html:'<p class="small">「发一帧」与「干一件文件活」不再共用同一个 cmd 字段、也不再需要 0xF1xx 那段私有编码区间：<b>发帧走 g_outq，干活走 g_ioq，结果回主线程走 g_evq</b>，队列本身就是类型。worker 侧的分发只有一个 switch（src/client_gtk.c:443-447）。</p><table><tr><th>EV_*（worker→主线程）</th><th>写入点</th><th>主线程处理</th></tr><tr><td class="mono">EV_FRAME</td><td class="loc">src/client_gtk.c:256（由 :508 投递）</td><td>handle_frame 的 35 条命令字 case（:3197 → :3200-3260-3157），落不到的一律 sys_line「未处理的通知」（:3262）</td></tr><tr><td class="mono">EV_STATUS</td><td class="loc">:275（:469 / :476 / :494 / :502）</td><td>set_status 写状态栏（:3275）——worker 唯一被允许影响界面的方式</td></tr><tr><td class="mono">EV_LINK</td><td class="loc">:286（:471 / :477 / :481 / :505）</td><td>on_link_changed（:3276 → :2301）：复位 g_authed 与 g_waiting_login、恢复「连接」按钮</td></tr><tr><td class="mono">EV_IO</td><td class="loc">:361（:401 / :424 / :437）</td><td>handle_io（:3278 → :2136）：推进文件传输状态机</td></tr></table><table><tr><th>IO_*（主线程→worker）</th><th>worker 函数</th><th>成功判据</th></tr><tr><td class="mono">IO_HASH</td><td class="loc">worker_hash src/client_gtk.c:374</td><td>读到尾且 <code>total == j-&gt;want</code>（:395）——<b>读不够字节就判失败</b>，绝不返回半成品摘要</td></tr><tr><td class="mono">IO_READ</td><td class="loc">worker_read :405</td><td><code>fseeko</code> 到 offset 后 <code>got == want &amp;&amp; !ferror</code>（:412-416-406），一块必须读满</td></tr><tr><td class="mono">IO_WRITE</td><td class="loc">worker_write :428</td><td>fopen + fseeko + fwrite + fflush + fclose <b>五步全成</b>（:430-436-425）才算成功</td></tr></table><div class="note"><b>迟到结果怎么丢：fid 取代了版本号。</b>这份代码里没有 hash_token 之类的自增令牌，防护靠两次比对：<code>handle_io</code> 先用 <code>e-&gt;io_fid</code> 校验槽位归属——<code>if (f &amp;&amp; e-&gt;io_fid &amp;&amp; f-&gt;fid != e-&gt;io_fid) f = NULL;</code>（src/client_gtk.c:2141）；再用状态机闸门把不匹配的推进直接 return（IO_HASH 续传分支要求 stage==XFER_VERIFY :2192、IO_READ 要求 XFER_UPLOADING :2209、IO_WRITE 要求 XFER_DOWNLOADING :2225）。注意 :1388 投哈希任务时 fid 传的是 <b>0</b>，那份结果靠 <code>e-&gt;io_fid==0</code> 走「算完就发要约」分支（:2152-2167-2091），与续传用的那份摘要校验互不干扰。</div>'},
+  {h:"同步只有三样东西，且没有一个保护业务状态",
+   html:'<div class="twin"><div class="col"><h5>一把互斥锁 g_link_mtx</h5><div class="own">src/client_gtk.c:247 定义，PTHREAD_MUTEX_INITIALIZER 静态初始化</div><ul class="tight"><li>只护两个字段：<code>g_host_text</code> 与 <code>g_port_num</code>——UI 在 :3304-3308-3204 写，worker 在 :463-466-453 读</li><li>锁里没有分配、没有 IO，只有两次赋值</li><li><b>不保护</b> g_files、g_friends、g_groups、g_sessions、g_conn、g_seq</li></ul></div><div class="col"><h5>三条队列 + 四个 volatile 开关</h5><ul class="tight"><li><code>g_outq</code>（:244）、<code>g_evq</code>（:245）、<code>g_ioq</code>（:236）——<code>GAsyncQueue</code> 自带互斥与条件变量，push/pop 不用再加锁</li><li><code>g_running</code> :238、<code>g_want_link</code> :239、<code>g_connected</code> :240、<code>g_authed</code> :241 全是 <code>volatile int</code>，单向置位、无原子操作</li><li>连唤醒都不需要：worker 每轮末尾自己睡 20 ms（:526）</li></ul></div></div><div class="note"><b>业务状态为什么可以不设锁。</b>因为它们<b>只被 GTK 主线程触碰</b>：worker 从不读 g_files，它只知道任务里带来的「槽号 + fid + offset + 路径」，算完把结果塞进 g_evq。所有 <code>handle_*</code> 与状态迁移都发生在 drain_events 那一个 while 里（:3271-3282-3178），单线程串行，天然无竞态。代价是每一条网络交互都要付两次 g_malloc + 两次 memcpy，以及最坏 70 ms 的固定延迟。</div>'},
+  {h:"失败路径：没有一条会主动断连",
+   html:'<table><tr><th>触发</th><th>位置</th><th>动作</th></tr><tr><td>g_conn.tx 发送缓冲写满</td><td class="loc">src/client_gtk.c:493-494</td><td><b>丢掉这一帧</b>：push_status「发送缓冲溢出，已丢弃 cmd=0x%04X」，连接保留、后续帧照发。这是全客户端唯一会静默丢帧的地方</td></tr><tr><td>tcp_connect 失败</td><td class="loc">:468-471-458</td><td>push_status 报「连接 x:x 失败」→ <b>worker 自己把 g_want_link 清 0</b> → push_link(0) 让「连接」按钮恢复可用</td></tr><tr><td>对端 FIN / 读错误（conn_recv 返回 0 或非 −2 的负码）</td><td class="loc">:500-505-492</td><td>push_status 报原因 → worker_reset_conn（:342）→ g_want_link=0 → push_link(0)；<b>从不自动重连</b></td></tr><tr><td>断线时队列里还有东西</td><td class="loc">:512-524-511</td><td>未连上分支把 g_outq 与 g_ioq 整条 pop 出来直接释放——「断线后没有任何一块还能被确认，排队中的文件任务直接作废」（:520 原注释）</td></tr><tr><td>收不到应答</td><td class="loc">:1969-1976-1903</td><td>file_tick 每 2 s 扫一遍 16 个槽，<code>in_flight</code> 且 20 s 无进展就 file_drop 丢本地槽位；<b>不发 0x0608</b>，服务端记录留在库里等下次续传</td></tr></table><p class="small">这套收尾里没有「遍历 128 个请求槽还原草稿」那一步，因为压根没有请求槽：界面上那条「发送失败」是 EV_STATUS 文本，不是从 pending 里捞回来的原文。想找回未发出的消息只能靠输入框——<b>这是 Linux 端相对 Windows 端真实少掉的一个能力</b>（见「已知局限」）。</p>'}
+ ],
+ steps:[
+  {phase:"① 一次带应答的请求：走完整条交接链"},
+  {lane:0,t:"on_login_clicked → collect_login_fields → request_salt_login",d:"src/client_gtk.c:3318 → :3289 → :1085。主线程先校验账号格式（:3322）与密码非空（:3326）才开始组帧，全程没有任何 IO、也没有任何一次 send()。"},
+  {lane:0,t:"enqueue(CMD_LOGIN_REQ, next_seq(), &amp;b)",d:"src/client_gtk.c:1111 → :315。<code>g_new0(out_t,1)</code> + <code>buf_ensure</code> + <code>memcpy</code>（:317-325-320），把栈上那个 buf_t 深拷贝走，调用方随后 buf_free 也安全。"},
+  {a:0,b:1,kind:"local",t:"g_async_queue_push(g_outq, o)",d:"src/client_gtk.c:327。GAsyncQueue 内部拿自己的锁挂尾，主线程只花几微秒。此刻 fd 上一个字节都没动。"},
+  {a:1,b:2,kind:"local",t:"try_pop(g_outq) 一次取空",d:"src/client_gtk.c:490-492。worker 一轮把整条队列清空，不是一条一醒。"},
+  {lane:2,t:"conn_send(&amp;g_conn, cmd, seq, 0, body, len)",d:"src/client_gtk.c:493 → src/net.c:182。只把「14 字节头 + body」追加进 g_conn.tx 内存缓冲，此刻一个字节都没 send()。返回非 0 = tx 写满 = 这一帧被丢（src/client_gtk.c:494）。"},
+  {lane:2,t:"conn_flush 才真正把 tx 写进内核",d:"src/client_gtk.c:498 → src/net.c:210。一轮只 flush 一次，所以同一轮里连发 5 帧也只有一次系统调用。"},
+  {a:2,b:3,kind:"req",f:"LOGIN_REQ",t:"非阻塞 socket 上能写多少写多少，剩下留到下一轮再 flush"},
+  {a:3,b:2,kind:"resp",f:"LOGIN_RESP",t:"应答帧躺在内核接收缓冲里等 worker 来取"},
+  {lane:2,t:"conn_recv → while (conn_frame_peek == 1)",d:"src/client_gtk.c:500 / :507-510-497。一次 recv 可能拿到 2.3 帧，所以是 while：凑齐一整帧才 push_frame + conn_frame_consume（:509），凑不齐就留给下一轮——同一份攒帧逻辑在服务器端也用（src/net.c:160）。"},
+  {a:2,b:1,kind:"local",t:"push_frame(h.cmd, h.seq, body, h.body_len)",d:"src/client_gtk.c:508 → :253。<b>整帧 body 再拷贝一次</b>进 ev_t（:261-262-261），g_evq 无上限、返回 void，所以这里没有任何「队列满」分支。"},
+  {a:1,b:0,kind:"local",t:"50 ms 后 drain_events 醒来，while try_pop 清空 g_evq",d:"src/client_gtk.c:4436 → :3271-3272-3168。不需要谁按铃：主线程自己按节拍来取，连续入队 5 帧也会被一次 while 吃掉。"},
+  {lane:0,t:"按 e->t 四类分发 → handle_frame 的命令字 switch",d:"src/client_gtk.c:3274-3279 → :3197。35 条 case 平铺（:3200-3260-3157），落不到 default 的记一条「未处理的通知」（:3262）。<b>没有按 seq 认领的等待槽</b>：应答与推送走的是同一张表，靠命令字与本地状态对象对上号。"},
+  {lane:0,t:"在这里、且只在这里，业务状态被修改",d:"g_uid / g_authed / g_friends / g_groups / g_sessions / g_files 全部只在主线程被写，所以整份代码不需要给它们加锁。每条事件处理完统一 <code>g_free(e->body); g_free(e);</code>（:3280-3281-3177），没有引用计数。"},
+  {phase:"② 一次文件 IO：worker 干的三件重活"},
+  {lane:0,t:"file_start：抢槽 + 把哈希丢给 worker",d:"src/client_gtk.c:1362。先 stat 校验是普通文件且 ≤100 MiB（:1367-1373-1316）；再 file_named_slot 按文件名复用旧槽（:1375 → :1270），没有可复用的才 file_slot(0,1) 占新槽（:1376 → :1239）；16 槽全满就直接 sys_line 拒绝（:1377）。最后 stage=XFER_WAIT（:1383）+ push_io(IO_HASH, f-g_files, <b>0</b>, path, 0, size, NULL, 0)（:1388）——此刻还没有 fid。"},
+  {lane:2,t:"worker_hash：fopen + 循环 fread + sha256_update",d:"src/client_gtk.c:374。每 16 KB 立刻喂给哈希（:385-389-380），最后核对 <code>total == j->want</code>（:395）才 sha256_final（:398）。读不够字节就判失败，绝不返回半成品摘要。"},
+  {a:2,b:1,kind:"local",t:"push_io_done(j, ok, total, out, 32)",d:"src/client_gtk.c:358。32 B 摘要直接当作 <code>e->body</code> 挂进 g_evq（:369），所有权交给 drain_events 统一释放（:3280）。"},
+  {lane:0,t:"handle_io：fid 比对就是它的版本号",d:"src/client_gtk.c:2136 → :2141：<code>if (f &amp;&amp; e-&gt;io_fid &amp;&amp; f-&gt;fid != e-&gt;io_fid) f = NULL;</code>。槽号负责定位，fid 负责说明「这份结果属于哪一次传输」。发送侧 fid==0 的那条走「算完就发 0x0601 要约」（:2152-2172-2096），已有 fid 的走续传前的摘要一致性校验（:2176-2178-2102）。"},
+  {lane:0,t:"上传每推进一步 = 一次 IO_READ 往返",d:"file_upload_step（src/client_gtk.c:1349）置 in_flight=1、last_move=now_ms()（:1355-1356-1299），再 push_io(IO_READ, …, ≤60000)（:1357）。worker 读满一整块才算成功（:416）；回来时 IO_READ 分支先过闸门 <code>f-&gt;stage != XFER_UPLOADING</code>（:2209），才组 0x0605 入 g_outq（:2218）。"},
+  {lane:2,t:"worker_write：五步全成才算落盘",d:"src/client_gtk.c:428 → :437。offset==0 用 &quot;wb&quot; 建文件、之后 &quot;r+b&quot; 定点覆盖（:430），fwrite + fflush + fclose 任一步失败就 ok=0。<b>写盘失败宁可不 ACK</b>，让服务端把进度停在原地，等下一次 resume 重新问。"},
+  {lane:0,t:"IO_WRITE 分支：写成功才回 0x0606",d:"src/client_gtk.c:2223 → :2225 的 <code>f-&gt;stage != XFER_DOWNLOADING</code> 闸门 → f-&gt;offset = e-&gt;io_a（:2226）→ enqueue(CMD_FILE_DATA_ACK)（:2234）。方向是反的：<b>下载时服务端才是进度权威</b>，ACK 里那个 offset 只是告诉它「我到这里了」。"},
+  {phase:"③ 退出：谁先死"},
+  {lane:0,t:"gtk_main_quit → gtk_main 返回",d:"src/client_gtk.c:4312（quit_tick）或窗口关闭回调。这是主线程最后一次碰 GTK。"},
+  {lane:0,t:"g_running = 0 → pthread_join(g_worker, NULL)",d:"src/client_gtk.c:4461-4462。<b>没有事件、没有叫醒</b>：worker 最迟在下一个 ms_sleep(20)（:526）之后从 while (g_running)（:459）掉出去，所以退出天然带着 20 ms 抖动。"},
+  {lane:0,t:"手工排空 g_ioq 残留任务",d:"src/client_gtk.c:4464-4467。worker 已不再消费 IO 任务，不排空的话 --leak 取证日志就不干净（:4464 原注释）。"},
+  {lane:2,t:"worker 收尾：conn_free(&amp;g_conn)",d:"src/client_gtk.c:529。fd 由 worker 自己关，主线程全程不碰 socket。"}
+ ],
+ machines:[
+  {t:"worker_main 的一轮（src/client_gtk.c:459-526）",
+   rail:[["对齐链路","g_want_link 与 g_connected 不一致就建/拆 :460-482-469"],["取一个文件任务","try_pop(g_ioq)，只做一个 :485-489-476"],["取空发帧队列","try_pop(g_outq) 直到 NULL :490-497-484"],["flush + recv + 拆帧",":498-510-497"],["睡 20 ms","ms_sleep(20) :526"]],
+   edges:[
+    ["对齐链路","取一个文件任务","g_connected 为真才进网络分支（:484）","没连上就跳到 :512 的 else：把 g_outq 与 g_ioq 里的东西全部 pop 出来直接释放（:513-524-511），一个字节都不发"],
+    ["取一个文件任务","取一个文件任务","<b>每轮只做一件 IO 活</b>","pop 到就 worker_io（:487）+ iojob_free（:488）。哈希一个 100 MB 文件会把这一整轮占死——期间既不 flush 也不 recv，服务端的 ACK 与心跳应答都要等它跑完。这是「一轮一任务」换来的代价"],
+    ["取一个文件任务","取空发帧队列","for(;;) try_pop 直到 NULL（:490-492-479）","逐条 conn_send 入 tx（:493），buf_free + g_free 立刻回收（:495-496-483）；tx 满则丢帧并 push_status（:494）"],
+    ["取空发帧队列","flush + recv + 拆帧","一轮只 flush 一次（:498）","紧接着 conn_recv（:500）。返回 0 = 对端 FIN，返回非 −2 的负码 = 读错误：两者都走 push_status → worker_reset_conn → g_want_link=0 → push_link(0)（:501-505-492）"],
+    ["flush + recv + 拆帧","睡 20 ms","while (conn_frame_peek == 1) 逐帧 push_frame + consume（:507-510-497）","一次 recv 拿到 2.3 帧是常态，所以必须 while；−2 表示本轮无数据，直接跳过"],
+    ["睡 20 ms","对齐链路","g_running 仍为 1（:459）","这 20 ms 就是客户端往返延迟的下限：即使服务端 1 ms 回了应答，也要等 worker 下一次醒来才被读走"]
+   ],
+   note:"worker 的循环体<b>不是</b> epoll 那种事件驱动，而是「对齐链路 → 干一件文件活 → 清空发送队列 → flush + recv → 睡 20 ms」。它和主线程的 50 ms drain_events（:4436）串起来，构成一次「点按钮 → 界面更新」最坏约 20 + RTT + 50 ms 的固定延迟。真正的事件驱动只在服务端：那边是一个 select。"},
+  {t:"链路开关：g_want_link 与 g_connected 的两线程协商",
+   rail:[["UI 想连","g_want_link=1 :3309"],["worker 建链","tcp_connect :467 → g_connected=1 :475"],["已连接","收发一切 :484-511-498"],["UI 想断","g_want_link=0 :3313 / :3205"],["worker 拆链","worker_reset_conn :480 → push_link(0) :481"],["断线清队","outq 与 ioq 整条作废 :513-524-511","bad"]],
+   edges:[
+    ["UI 想连","worker 建链","点「连接」：锁 g_link_mtx 写 host/port（:3304-3308-3204），解锁后置 g_want_link=1（:3309）","worker 下一轮用<b>同一把锁</b>把 host/port 拷进局部变量再解锁（:463-466-453），然后才 tcp_connect——锁里不做阻塞调用，这是唯一一把互斥锁唯一的作用"],
+    ["worker 建链","已连接","fd 有效：conn_init + conn_set_nonblock + g_connected=1（:473-475-462）","push_status(「已连接 %s:%d」) + push_link(1)（:476-477-464）。主线程在 on_link_changed 里把按钮点亮（:2301）"],
+    ["worker 建链","UI 想断","tcp_connect 失败（:468）","push_status 报原因 → <b>worker 直接改写意图位</b> g_want_link=0（:470）→ push_link(0)（:471）。否则 :460 的条件下一轮又成立，worker 会变成无限重连"],
+    ["已连接","UI 想断","再点一次按钮 → g_want_link=0（:3313）；收到 LOGOUT_RESP 也置 0（:3205）","worker 发现 !g_want_link && g_connected → worker_reset_conn + push_link(0)（:479-482-469）"],
+    ["已连接","断线清队","对端 FIN / 读错误 / tx 彻底坏掉（:501）","worker_reset_conn（:342）把 g_connected 与 g_authed 一起清 0，随后 :512 的 else 分支把 g_outq 与 g_ioq 里所有排队项 pop 出来释放（:513-524-511）"],
+    ["断线清队","UI 想断","主线程的 handle_* 照样往 g_outq 里塞帧——enqueue（:315）根本不判连接状态","下一轮这些入队项照旧被丢掉，界面表现为「点了没反应」。重连只能由用户再点一次按钮发起，<b>客户端从不自动重连</b>"]
+   ],
+   note:"断线收尾的顺序是这套设计里唯一需要小心的地方：<code>worker_reset_conn</code> 之前必须先把 push_status 投出去（:502-505-492），UI 才看得到「服务端关闭了连接」。同理，<code>file_stop_and_quit</code>（:2126）故意把 g_want_link=0 推迟 700 ms（:2131）再在 1500 ms 时退出（:2132）——因为 worker 一旦发现 g_want_link=0 就先关 socket，同一批还没 flush 出去的 0x0606/0x0607 会被丢掉，服务端记录的进度就会比本地少一块（:2118-2119-2043 的原注释正是这件事）。"}
+ ]}
+];
+
+/* 已知局限：每一条都在源码里核实过「确实没有」，而不是推测 */
+const LIMITS_KNOWN = [
+["传输可靠性","<b>没有超时重传，也没有应用层 ACK 超时</b>","除文件块以外，请求发出后若应答丢失，只有等 socket 报错才走 on_disconnected 恢复草稿。聊天消息之所以不丢，靠的是「先落 v2_message + v2_offline」而非重传（src/server.c:1284）"],
+["会话恢复","<b>没有 resume-by-session_id</b>","session_id 写进 v2_session 并随 LOGIN_RESP 下发，但没有任何命令能用它换回登录态。断线后必须重新 SALT + LOGIN；客户端这边 g_authed 由 on_link_changed 无条件清 0（src/client_gtk.c:2304），连「同一连接上重新认证」都不给留"],
+["并发窗口","<code>CCP_WINDOW_DEF = 1</code>，字段位置留着但从不 &gt;1","文件传输严格停等：一块在飞、一个 ACK 回来才发下一块。带宽利用受 RTT 限制"],
+["安全","<b>无 TLS、无协商</b>","<code>CCP_F_ENCRYPTED</code> 帧一律被 handle_frame 拒绝（src/server.c:2171）。摘要等价于密码；单次 SHA-256 无迭代，离线爆破成本低；seq 可预测"],
+["限流","<code>RC_RATE_LIMITED</code> 定义但从不返回","服务端没有任何频控、配额或慢客户端惩罚；一个连接可以独占整条 select 循环"],
+["加密/分片 flag","<code>CCP_F_NEED_ACK</code> 全仓库无引用","分片实际是在应用层用 60000 字节的 FILE_DATA 帧实现的，与 flag 无关（src/server.c:1840）"],
+["离线确认","<code>CMD_OFFLINE_ACK 0x0203</code> 与 <code>CMD_CHAT_RECV_ACK 0x0504</code> 是同一段代码的两个入口","服务端把两者注册到同一个 on_offline_ack（src/server.c:2192 / :2210 → :646）；客户端按消息来源二选一（src/client_gtk.c:2367）——实时投递用 0x0504，登录后补投的离线行用 0x0203"],
+["过期数据","离线消息 7 天、文件任务 24 h 后<b>静默丢弃</b>","store_offline_purge（src/store_mysql.c:2691）与 expire_files（src/server.c:2261）直接删除，不通知任何一方"],
+["群权限","<code>ROLE_ADMIN</code> 分支存在但无法通过协议授予","group_has_permission（src/store_mysql.c:1318）会认 role=1，但 group_insert_members 只写 0/2（:1359）"],
+["好友删除","删除好友<b>不通知对方</b>","on_friend_del 只回 FDEL_RESP（src/server.c:813），不广播也不推 NOTICE。对方要等下次 FLIST 或发消息拿 RC_NOT_FRIEND 才知道"],
+["服务端重启","内存表 <code>g_downloads[]</code> 丢失","在途下载的第一个 ACK 会得到 RC_FILE_OFFSET（src/server.c:1931）。Linux 端<b>不会当场重传</b>：只把槽位退回 XFER_ACCEPTED 并提示「重新登录后可从待处理文件续传」（src/client_gtk.c:1847-1853），恢复靠下一次 0x0611 + 0x0609。<b>进度不会错</b>，代价是要重新登录一趟"],
+["消息语义","没有已读位、没有撤回、没有编辑","v2_message 表里没有这些列。确认只有「离线行删除」一种含义（0x0504）"],
+["乱序与去重","客户端靠 msg_id 去重，服务端靠 client_msg_no 幂等","<b>没有 seq 连续性检查</b>：seq 只用于请求-应答配对，重复帧或乱序帧会被当新请求再处理一次"],
+["断线收尾","文件槽<b>不会被立刻判失败</b>，靠本地 20 s 超时收尾","worker 断线只把 g_outq 与 g_ioq 里排队的帧和任务整条丢弃（src/client_gtk.c:513-524），既不遍历 g_files 也不发 0x0608。在途槽位由 file_tick 在 last_move 超 20 s 时 file_drop（:1971-1975-1902）；服务端记录留在库里，重新登录后 0x0611 拉回来接着续传（:2504）"],
+["队列上限","三条 GAsyncQueue <b>全部无上限</b>，改由发送缓冲兜底","g_outq / g_evq / g_ioq 都只是 g_async_queue_new（src/client_gtk.c:4432-4434），入队永不失败，因此不存在「界面卡住→事件队列爆→主动断连」。取而代之的是 :494：conn->tx 写满时那一帧被静默丢弃，只留一句状态栏提示"],
+["文件并发","<b>同时在册只有 16 个传输槽</b>","MAX_FILES=16（src/client_gtk.c:191），file_start 抢不到槽就直接 sys_line 拒绝（:1377）。私聊与群聊都能传（conv_type/gid 一路带进要约，:2157-2159-2083），但想并发发第 17 个文件只能等前面的槽位被 file_drop 释放（:1281）"]
+];
+
+/* ---------------- 附录 C：ER 图（实体 = v2_* 表，连线 = 外键 / 逻辑关联） ---------------- */
+/* 列的类型缩写见 ER_TYPE；键标记 PK=主键成员 FK=外键 UK=唯一键 */
+const ER_TYPE = "i64=BIGINT UNSIGNED · u32=INT UNSIGNED · u8=TINYINT UNSIGNED · sN=VARCHAR(N) · bN=BINARY(N) · bin=VARBINARY(8192)";
+const ER_E = [
+["v2_user","用户主表",588,24,[["user_id","i64","PK"],["account","s32","UK"],["nickname","s64",""],["pwd_salt","b16",""],["pwd_digest","b32",""],["status","u8",""],["last_login_ms","i64",""],["created_ms","i64",""]]],
+["v2_session","登录会话",12,260,[["session_id","b32","PK"],["user_id","i64","FK"],["device_id","s64",""],["expire_ms","i64",""]]],
+["v2_friend","好友关系",300,260,[["user_id","i64","PK+FK"],["peer_id","i64","PK+FK"],["alias","s64",""],["created_ms","i64",""]]],
+["v2_friend_request","加好友申请",588,260,[["request_id","i64","PK"],["from_uid","i64","FK"],["to_uid","i64","FK"],["verify_msg","s128",""],["state","u8",""],["created_ms","i64",""]]],
+["v2_group","群档案",876,260,[["group_id","i64","PK"],["group_name","s64",""],["owner_uid","i64","FK"],["member_count","u32",""],["deleted","u8",""],["created_ms","i64",""]]],
+["v2_message","聊天消息",1164,260,[["msg_id","i64","PK"],["conv_type","u8",""],["conv_id","i64","FK"],["from_uid","i64","FK"],["msg_type","u8",""],["content","bin",""],["client_msg_no","i64","UK"],["send_ms","i64",""]]],
+["v2_file","文件传输任务",300,520,[["file_id","i64","PK"],["from_uid","i64","FK"],["to_uid","i64","FK"],["conv_type","u8",""],["group_id","i64","FK"],["file_name","s255",""],["file_size","i64",""],["file_digest","b32",""],["mode","u8",""],["state","u8",""],["upload_offset","i64",""],["download_offset","i64",""],["storage_path","s512",""],["expire_ms","i64",""],["created_ms","i64",""]]],
+["v2_file_member","群文件每人进度",588,520,[["file_id","i64","PK+FK"],["user_id","i64","PK+FK"],["state","u8",""],["download_offset","i64",""],["updated_ms","i64",""]]],
+["v2_group_member","群成员",876,520,[["group_id","i64","PK+FK"],["user_id","i64","PK+FK"],["role","u8",""],["join_ms","i64",""]]],
+["v2_group_invite","入群邀请",876,720,[["invite_id","i64","PK"],["group_id","i64","FK"],["from_uid","i64","FK"],["to_uid","i64","FK"],["verify_msg","s128",""],["state","u8",""],["created_ms","i64",""]]],
+["v2_group_event","群事件流水",1164,520,[["event_id","i64","PK"],["group_id","i64","FK"],["event_type","u8",""],["operator_uid","i64","FK"],["target_uid","i64","FK"],["event_ms","i64",""]]],
+["v2_offline","离线待投队列",1164,720,[["user_id","i64","PK+FK"],["msg_id","i64","PK+FK"],["expire_ms","i64",""]]]
+];
+/* [子表, 外键列, 父表, 基数, ON DELETE, 线型, 走线模式, 出线偏移, 入线偏移, 通道 x / 汇流道 y]
+   up    = 子表顶 → 水平汇流道 → 父表底；dnup = 子表底 → 汇流道 → 父表底
+   straight = 同列竖直；chan = 子表侧边 → 列间通道 → 父表侧边（通道 x 必落在两列之间的空白里）*/
+const ER_R = [
+["v2_session","user_id","v2_user","N:1","CASCADE","fk","up",100,12,206],
+["v2_friend","user_id · peer_id","v2_user","N:1","CASCADE","fk","up",100,30,214],
+["v2_friend_request","from_uid · to_uid","v2_user","N:1","CASCADE","fk","up",100,48,222],
+["v2_group","owner_uid","v2_user","1:N","RESTRICT","fk","up",100,90,230],
+["v2_message","from_uid","v2_user","N:1","CASCADE","fk","up",100,120,238],
+["v2_file","from_uid · to_uid","v2_user","N:1","CASCADE","fk","chan",30,100,246],
+["v2_file_member","file_id","v2_file","N:1","CASCADE","fk","chan",40,60,549],
+["v2_file_member","user_id","v2_user","N:1","CASCADE","fk","chan",10,88,560],
+["v2_group_member","group_id","v2_group","N:1","CASCADE","fk","straight",100,100,0],
+["v2_group_member","user_id","v2_user","N:1","CASCADE","fk","chan",20,76,840],
+["v2_group_invite","group_id","v2_group","N:1","CASCADE","fk","chan",30,100,852],
+["v2_group_invite","from_uid · to_uid","v2_user","N:1","CASCADE","fk","chan",60,64,828],
+["v2_group_event","group_id","v2_group","N:1","CASCADE","fk","chan",30,90,1120],
+["v2_group_event","operator_uid · target_uid","v2_user","N:1","SET NULL","fk","chan",80,112,1104],
+["v2_offline","msg_id","v2_message","N:1","CASCADE","fk","chan",20,70,1392],
+["v2_offline","user_id","v2_user","N:1","CASCADE","fk","chan",40,124,1098],
+["v2_message","conv_id（单聊时 = user_id）","v2_user","N:1","无库级约束","logic","chan",30,140,1116],
+["v2_message","conv_id（群聊时 = group_id）","v2_group","N:1","无库级约束","logic","dnup",140,120,470],
+["v2_file","group_id（conv_type=2 时有效）","v2_group","N:1","无库级约束","logic","up",100,64,490]
+];
+const ER_HW = 210, ER_HH = 22, ER_RH = 15, ER_TYPEX = 112;
+function erBox(t){ return {n:t[0], zh:t[1], x:t[2], y:t[3], cols:t[4], w:ER_HW, h:ER_HH + t[4].length * ER_RH + 8}; }
+function erLabW(s){ let w = 0; for(let i = 0; i < s.length; i++) w += s.charCodeAt(i) > 0x2000 ? 9.7 : 5.9; return w; }
+function erPath(r, c, p){
+  const m = r[6], o1 = r[7], o2 = r[8], ch = r[9];
+  if(m === 'straight'){
+    const mid = (c.y + p.y + p.h) / 2;
+    return [[c.x + o1, c.y], [c.x + o1, mid], [p.x + o2, mid], [p.x + o2, p.y + p.h]];
+  }
+  if(m === 'up' || m === 'dnup'){
+    const sy = m === 'up' ? c.y : c.y + c.h, ey = p.y + p.h;
+    return [[c.x + o1, sy], [c.x + o1, ch], [p.x + o2, ch], [p.x + o2, ey]];
+  }
+  const cx = ch < c.x + c.w / 2 ? [c.x, c.y + o1] : [c.x + c.w, c.y + o1];
+  const px = ch < p.x + p.w / 2 ? [p.x, p.y + o2] : [p.x + p.w, p.y + o2];
+  return [cx, [ch, cx[1]], [ch, px[1]], px];
+}
+function erHTML(){
+  const boxes = ER_E.map(erBox), byName = {};
+  boxes.forEach(b => byName[b.n] = b);
+  let W = 0, H = 0;
+  boxes.forEach(b => { W = Math.max(W, b.x + b.w); H = Math.max(H, b.y + b.h); });
+  ER_R.forEach(function(r){
+    const c = byName[r[0]], p = byName[r[2]];
+    if(r[6] === 'chan' && r[9] < c.x) return;
+    W = Math.max(W, erPath(r, c, p)[1][0] + 4 + erLabW(r[1]));
+  });
+  W = Math.ceil(W) + 58; H += 26;
+  let s = '<svg class="er-svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H +
+          '" role="img" aria-label="CCP v2 数据库 ER 图：12 张 v2_* 表与全部外键">';
+  s += '<defs><marker id="erfoot" markerWidth="12" markerHeight="10" refX="11" refY="5" orient="auto">' +
+       '<path d="M0,0.6 L10.6,5 L0,9.4 M3.4,2.6 L10.6,5 L3.4,7.4" fill="none" stroke="#7b8794" stroke-width="1.2"/></marker>' +
+       '<marker id="erdot" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">' +
+       '<circle cx="3.6" cy="4" r="2.8" fill="none" stroke="#c2620a" stroke-width="1.4"/></marker></defs>';
+  ER_R.forEach(function(r){
+    const c = byName[r[0]], p = byName[r[2]], logic = r[5] === 'logic';
+    const pts = erPath(r, c, p);
+    const stroke = logic ? '#c2620a' : (r[4] === 'SET NULL' ? '#9333ea' : (r[4] === 'RESTRICT' ? '#dc2626' : '#7b8794'));
+    s += '<polyline points="' + pts.map(q => q[0] + ',' + q[1]).join(' ') + '" fill="none" stroke="' + stroke +
+         '" stroke-width="1.7"' + (logic ? ' stroke-dasharray="6 4"' : '') + ' marker-end="url(#' + (logic ? 'erdot' : 'erfoot') + ')">' +
+         '<title>' + r[0] + '.' + r[1] + ' → ' + r[2] + ' · 基数 ' + r[3] + ' · ON DELETE ' + r[4] + '</title></polyline>';
+    s += '<text x="' + (pts[1][0] + (r[6] === 'chan' && r[9] < c.x ? -4 : 4)) + '" y="' + (pts[1][1] + (r[6] === 'up' || r[6] === 'dnup' ? -4 : 12)) +
+         '" class="er-lab" text-anchor="' + (r[6] === 'chan' && r[9] < c.x ? 'end' : 'start') + '">' + r[1] + '</text>';
+    s += '<text x="' + pts[0][0] + '" y="' + (pts[0][1] + (r[6] === 'dnup' ? 12 : -5)) + '" class="er-card" text-anchor="middle">N</text>';
+    s += '<text x="' + pts[3][0] + '" y="' + (pts[3][1] + (r[6] === 'up' || r[6] === 'dnup' ? 12 : -5)) + '" class="er-card" text-anchor="middle">1</text>';
+  });
+  boxes.forEach(function(b){
+    const hub = b.n === 'v2_user';
+    s += '<g class="er-ent"><title>' + b.n + ' · ' + b.zh + '</title>';
+    s += '<rect x="' + b.x + '" y="' + b.y + '" width="' + b.w + '" height="' + b.h + '" rx="5" fill="#fff" stroke="' + (hub ? '#2563eb' : '#c8d3e0') + '" stroke-width="' + (hub ? 1.5 : 1) + '"/>';
+    s += '<path d="M' + b.x + ',' + (b.y + 5) + ' q0,-5 5,-5 h' + (b.w - 10) + ' q5,0 5,5 v' + (ER_HH - 5) + ' h-' + b.w + ' z" fill="' + (hub ? '#2563eb' : '#4b5f78') + '"/>';
+    s += '<text x="' + (b.x + 7) + '" y="' + (b.y + 15) + '" class="er-n">' + b.n + '</text>';
+    s += '<text x="' + (b.x + b.w - 7) + '" y="' + (b.y + 15) + '" class="er-zh" text-anchor="end">' + b.zh + '</text>';
+    b.cols.forEach(function(c, i){
+      const y = b.y + ER_HH + ER_RH * i + 11;
+      const kc = c[2].indexOf('PK') >= 0 ? '#059669' : (c[2].indexOf('FK') >= 0 ? '#c2620a' : '#9333ea');
+      s += '<text x="' + (b.x + 6) + '" y="' + y + '" class="er-c">' + c[0] + '</text>';
+      s += '<text x="' + (b.x + ER_TYPEX) + '" y="' + y + '" class="er-t">' + c[1] + '</text>';
+      if(c[2]) s += '<text x="' + (b.x + b.w - 5) + '" y="' + y + '" class="er-k" text-anchor="end" fill="' + kc + '">' + c[2] + '</text>';
+      if(i < b.cols.length - 1){
+        const ly = b.y + ER_HH + ER_RH * (i + 1) + 2;
+        s += '<line x1="' + (b.x + 1) + '" y1="' + ly + '" x2="' + (b.x + b.w - 1) + '" y2="' + ly + '" stroke="#eef2f7"/>';
+      }
+    });
+    s += '</g>';
+  });
+  const LG = [["PK","主键成员（绿）"],["FK","外键（橙）"],["UK","唯一键（紫）"],
+              ["鸦脚实线","库级 FOREIGN KEY，线上标 ON DELETE"],["虚线 + 圆圈","仅逻辑关联，schema 里没有外键"],
+              ["1 / N","父侧 1 · 子侧 N"]];
+  s += '<rect x="12" y="520" width="210" height="206" rx="5" fill="#fbfcfe" stroke="#d9e0e8"/>';
+  s += '<text x="22" y="540" class="er-n2">怎么读这张图</text>';
+  LG.forEach(function(g, i){
+    s += '<text x="22" y="' + (564 + i * 22) + '" class="er-c" fill="' + (i < 3 ? (i === 0 ? '#059669' : i === 1 ? '#c2620a' : '#9333ea') : '#161b22') + '">' + g[0] + '</text>';
+    s += '<text x="22" y="' + (578 + i * 22) + '" class="er-t">' + g[1] + '</text>';
+  });
+  s += '<text x="22" y="' + (564 + 6 * 22 + 6) + '" class="er-t">枢纽：v2_user（11 张表引用它）</text>';
+  s += '</svg>';
+  return s;
+}
+/* ---------------- 附录 D：内存状态清单 ---------------- */
+/* [名称, 类型与容量, 里面存什么, 谁写·谁读, 生命周期, 出处] */
+const MEM_C = [
+["—— 链路与线程桥 ——"],
+["g_conn","conn_t（含 rx/tx 动态缓冲）","本端到服务端的唯一一条 TCP：fd、未解析的收字节、待发的发字节、state、user_id、skey","只有工作线程碰它；GTK 主线程从不读写","connect 起、disconnect 止；断线后 fd 置 SOCK_INVALID","src/client_gtk.c:243 结构见 include/net.h:30"],
+["g_outq","GAsyncQueue* 无界","out_t{cmd, seq, body}：排队待发的帧","主线程 push_frame 写入 → 工作线程取出后写 socket","建线程时创建","src/client_gtk.c:244 结构 :50"],
+["g_evq","GAsyncQueue* 无界","ev_t{t, cmd, seq, body, text, up, io_*}：状态/帧/链路/IO 四类回传事件","工作线程 push_* 写入 → 主线程 drain_events 每 50ms 取空","同上","src/client_gtk.c:245 结构 :34"],
+["g_ioq","GAsyncQueue* 无界","iojob_t{kind, index, fid, path, offset, want, data}：算摘要与读写盘任务","主线程 push_io 写入 → 工作线程执行后 push_io_done","同上","src/client_gtk.c:236 结构 :225"],
+["g_worker / g_link_mtx","pthread_t / pthread_mutex_t","工作线程句柄；那把锁只保护 g_host_text 与 g_port_num","主线程 join；改地址时加锁，工作线程连接时读锁","随线程生灭","src/client_gtk.c:246 与 :247"],
+["g_running · g_want_link · g_connected · g_authed","volatile int ×4","线程存活、期望链路、实际链路、是否已认证——唯一允许跨线程直接读的四个标量","主线程写意图（want_link），工作线程写事实（connected/authed）","进程级","src/client_gtk.c:238-241"],
+["—— 身份与会话凭证 ——"],
+["g_uid / g_account / g_nickname","uint64 + char[33] + char[64]","登录成功后的本人身份；g_uid=0 即未登录","LOGIN_RESP 由主线程写","登录写入，登出清零","src/client_gtk.c:159-161"],
+["g_skey","uint8_t[32]","会话密钥，值等价于库里 v2_session.session_id","登录应答写入，之后只读","同上","src/client_gtk.c:162"],
+["g_salt / g_salt_len","uint8_t[16] / int","取盐应答暂存的盐，登录时在本地算 digest","SALT_RESP 写，LOGIN_REQ 读","一次登录作废","src/client_gtk.c:163-164"],
+["g_client_msg_no","uint64 从 1 自增","出站消息幂等号：服务端按 (from_uid, client_msg_no) 去重","每发一条 ++","进程级，重启从 1 重来（旧号已被唯一键吃掉）","src/client_gtk.c:166"],
+["g_offline_cursor","uint64","离线消息游标 = 已消费到的 msg_id 水位","OFFLINE_ACK 之后前移","进程级，不落盘","src/client_gtk.c:167"],
+["g_seq","uint32 从 1 自增","出站帧 seq 分配器","主线程写（next_seq）","进程级","src/client_gtk.c:248 函数 :312"],
+["—— 业务数据缓存（掉线即失，重登重拉） ——"],
+["g_friends[512]","friend_t 槽位表","uid / account / nickname / alias / status / last_online","FLIST_RESP 整体覆盖，上下线 NOTICE 单点改","进程级","src/client_gtk.c:149 结构 :56 容量 :23"],
+["g_groups[128]","group_t 槽位表","gid / name / members / 我在该群的 role","GLIST_RESP 覆盖","进程级","src/client_gtk.c:150 结构 :66 容量 :24"],
+["g_members[512] + gid/next/more/count","member_t + 四个游标","群成员弹窗的分页缓存：属于哪个群、下一页起点、还有没有下一页","GINFO / 成员应答增量累加","换群即重置","src/client_gtk.c:151-155"],
+["g_sessions[641]","session_t：GPtrArray&lt;line_t*&gt;","会话表 = 1 个系统会话 + 512 好友 + 128 群；每会话最多留 800 条已渲染消息行与 unread","只有主线程读写","进程级","src/client_gtk.c:156 结构 :90 容量 :25"],
+["g_cur_session","int","当前显示的会话下标","主线程","切换会话即改","src/client_gtk.c:157"],
+["g_files[16]","file_t","一份传输任务的完整快照：fid / outgoing / peer / conv_type / gid / member_state / name / path / size / digest / offset / state / stage / paused / in_flight / last_move","主线程建槽与改状态；工作线程只按 index 回填 IO 结果","槽位复用于下一份文件","src/client_gtk.c:217 结构 :198 容量 :191"],
+["g_recv_dir / g_last_dir / g_auto_accept_file / g_stop_chunks","char[512] ×2 + int ×2","落盘目录与脚本模式开关","主线程","进程级","src/client_gtk.c:218-221"],
+["—— 界面与自动化 ——"],
+["四个 GtkListStore","g_friend_store / g_group_store / g_xfer_store / g_member_store","表格视图的模型层（不是数据源，数据源是上面几张槽位表）","只有 GTK 主线程","随窗口生灭","src/client_gtk.c:142 :138 :140"],
+["控件指针 g_win / g_input / g_logview …","GtkWidget*","窗口与各控件引用：工具条输入框、聊天视图、群成员对话框","只有 GTK 主线程","gtk_main 前后","src/client_gtk.c:126-141"],
+["g_acts[16] + 脚本游标","act_t + nact / cur / retry / auto_accept_invite / no_login","无人值守回归脚本的动作表与执行进度","主线程定时器","进程级","src/client_gtk.c:174-184"]
+];
+const MEM_S = [
+["—— 连接表：服务端「在线」的唯一真相 ——"],
+["g_conns[MAX_CONN=64]","conn_t 静态数组","每槽一条客户端连接：fd、rx/tx 缓冲、state(CS_INIT/CS_AUTHED/CS_CLOSED)、user_id、status、skey[32]、device[64]、last_ms、closed/closing、ip","单线程 select 循环独占，全程无锁","accept 占槽，断开或超时回收","src/server.c:47 结构 include/net.h:30 容量 :24"],
+["conn_by_user() / conn_status()","函数，不是容器","按 uid 现扫 g_conns 判断某人在不在——没有第二份 uid→conn 索引，O(n) 但 n≤64","同上","——","src/server.c:131 与 :142"],
+["—— 下载事务表 ——"],
+["g_downloads[MAX_CONN=64]","download_tx_t 静态数组","used / fd / user_id / file_id / acked / sent_end：滑动窗口的下界与上界，只在「有块在途」期间有值","单线程独占：发块时置位，ACK 或结束时清","与 g_conns 同下标一一对应","src/server.c:48 结构 :38 置位 :111 清除 :81"],
+["—— 全局计数与路径 ——"],
+["g_nconn","int","当前活跃连接数：判满与遍历上界，满了直接回 RC_BUSY","单线程","进程级","src/server.c:49"],
+["g_seq","uint32 从 1","服务端出站帧 seq 发生器","单线程","进程级","src/server.c:50 函数 :65"],
+["g_data_dir / g_file_dir","char[256] / char[300]","文件落盘根目录；make_file_path 拼出 data/files/&lt;key&gt;","启动时按命令行参数写，之后只读","进程级","src/server.c:51-52 函数 :1472"],
+["—— 不占内存、但决定内存寿命的三个阈值 ——"],
+["select 超时 200ms","struct timeval tv","事件循环一次 tick 最多睡 200ms——所有服务端内存的刷新节拍","——","——","src/server.c:2403"],
+["HB_TIMEOUT_MS = 90s","宏","last_ms 超过 90s 判掉线并 drop_conn","——","每秒扫一遍连接表","src/server.c:25 扫描 :2476"],
+["LIST_PAGE_BUDGET = 0xD000","宏","单页列表 TLV 的字节预算，超出即截断本页、用 has_more/next_offset 续传","——","——","src/server.c:34"],
+["—— 服务端刻意不放进内存的东西 ——"],
+["消息正文 / 好友关系 / 群成员 / 历史","无","on_friend_list、deliver_chat、on_group_info 每次都现查 MySQL，服务端不做缓存","——","——","src/server.c:693 :1241 :1179"],
+["文件分块","无","FILE_DATA 先 write 落盘再回 ACK，内存里最多留一个正在组装的 buf_t","——","——","src/server.c:1768 起"]
+];
+/* [事实, 客户端内存, 服务端内存, 数据库] */
+const MEM_X = [
+["对方在不在线","g_friends[].status：由 FLIST_RESP 与上下线 NOTICE 刷新，本端断线时不会自动改","conn_t.status + conn_status() 现扫，是权威判定","v2_user.status 持久快照：登录写、断线置 ST_OFFLINE，last_login_ms 记最后一次"],
+["会话密钥","g_skey[32]","conn_t.skey[32]（登录时与该槽位的 user_id 绑定）","v2_session.session_id BINARY(32)，一人一行（uk_session_user）"],
+["消息去重","g_client_msg_no 本地自增","不常驻内存，收到即查库比对","uk_message_idem(from_uid, client_msg_no) 唯一键"],
+["断点续传位置","file_t.offset（本端已确认到的偏移）","download_tx_t.acked 与 sent_end（在途窗口）","v2_file.upload_offset / download_offset；群文件另记 v2_file_member.download_offset"],
+["未读计数","session_t.unread，进入会话即清零","无","无——离线与否只体现在 v2_offline 里有没有这一行"],
+["待投离线消息","渲染完就进了 g_sessions[].lines","无缓存，客户端来取时才 JOIN 出来","v2_offline JOIN v2_message，按 msg_id 游标分页"],
+["群成员名单","g_members[512] 分页累加，换群即重置","无","v2_group_member（权威）+ v2_group.member_count（冗余计数）"],
+["文件正文","g_files[].path 指向的磁盘文件","磁盘 data/files/&lt;file_id&gt;","v2_file.storage_path 只存路径：正文既不进库也不常驻内存"]
+];
+function memTable(rows, cols){
+  let h = '<table><tr>' + cols.map(c => '<th>' + c + '</th>').join('') + '</tr>';
+  rows.forEach(function(r){
+    if(r.length === 1){ h += '<tr><td colspan="' + cols.length + '" class="memgrp">' + r[0] + '</td></tr>'; return; }
+    h += '<tr><td class="mono">' + r[0] + '</td><td class="small mono">' + r[1] + '</td><td>' + r[2] + '</td>' +
+         '<td class="small">' + r[3] + '</td><td class="small">' + r[4] + '</td><td class="small">' + loc(r[5]) + '</td></tr>';
+  });
+  return h + '</table>';
+}
+function memHTML(){
+  let h = '<h2>附录 D · 内存里存了什么</h2>';
+  h += '<p class="lead">讲完报文还得回答一句：哪些状态只活在 RAM 里、掉电就没，哪些必须落到 v2_* 表。' +
+       '下面逐条给变量名、类型与容量、内容、<b>线程归属</b>和出处——Linux 客户端是双线程，' +
+       '所以「谁写谁读」这一列是答辩必问项。全部行号按当前源码树实测。</p>';
+  h += '<div class="note"><b>一句话总结。</b>客户端内存 = <b>一条连接 + 三条队列 + 五张槽位表</b>；' +
+       '服务端内存 = <b>两张 64 槽静态数组 + 三个全局标量</b>。此外一概不缓存，要用就现查 MySQL——' +
+       '所以服务端重启不丢数据，客户端重启要重拉好友、群和离线消息。</div>';
+  h += '<h3>客户端（GTK 双线程）</h3>' +
+       '<div class="erscroll">' + memTable(MEM_C, ["变量", "类型 / 容量", "里面存什么", "谁写 · 谁读", "生命周期", "出处"]) + '</div>';
+  h += '<div class="note"><b>跨线程只有四条通道。</b>上行走 g_outq（帧）与 g_ioq（IO 任务），下行走 g_evq（事件），' +
+       '链路意图走 g_want_link / g_connected / g_authed 三个 volatile 标量；其余 GTK 对象与槽位表都只在主线程摸得到，' +
+       'g_conn 的 rx/tx 缓冲只有工作线程能碰——这正是本页时序图能把客户端拆成两条泳道的依据。</div>';
+  h += '<h3>服务端（单线程 select）</h3>' +
+       '<div class="erscroll">' + memTable(MEM_S, ["变量 / 入口", "类型", "里面存什么", "并发与归属", "生命周期", "出处"]) + '</div>';
+  h += '<h3>同一件事的三份存储</h3>' +
+       '<p class="small">这张表直接回答「为什么既要有内存结构、又要有表」。</p>' +
+       '<div class="erscroll"><table><tr><th>事实</th><th>客户端内存</th><th>服务端内存</th><th>数据库</th></tr>' +
+       MEM_X.map(r => '<tr><td><b>' + r[0] + '</b></td><td>' + r[1] + '</td><td>' + r[2] + '</td><td>' + r[3] + '</td></tr>').join('') +
+       '</table></div>';
+  h += '<div class="note"><b>三个可以直接引用的结论。</b>' +
+       '① 「在线」这件事服务端从不查库，权威来源是 g_conns（src/server.c:47）；v2_user.status 只是给人看的持久快照。' +
+       '② 顶号同样内存先行：conn_by_user（src/server.c:131）命中才踢旧连接，v2_session 随后 INSERT…ON DUPLICATE KEY UPDATE 落库。' +
+       '③ 断点续传三方对齐：客户端 g_files[].offset、服务端 download_tx_t.acked、库里 v2_file.upload_offset——' +
+       '任何一方被重置都能由另外两方纠正，所以进程崩溃、断线、断电都续得上。</div>';
+  return h;
+}
+
+const APPENDIX = [
+{id:"cmdtable",nav:"附录 A · 命令总表",sub:"72 条命令 + 嵌套条目"},
+{id:"rc",nav:"附录 B · 错误码",sub:"23 个 RC_*"},
+{id:"db",nav:"附录 C · 数据库 ER 图",sub:"12 张 v2_* 实体 + 全部外键"},
+{id:"mem",nav:"附录 D · 内存里存了什么",sub:"客户端 / 服务端状态清单"},
+{id:"limits",nav:"附录 E · 上限与局限",sub:"常量速查 + 已知缺口"}
+];
+/* ==================================================================
+   第四部分：渲染引擎（零依赖，纯 DOM 字符串拼接）
+   ================================================================== */
+const mainEl = document.getElementById('main');
+const navEl  = document.getElementById('nav');
+const KIND = {'请求':'req','应答':'resp','应答 / 推送':'resp','应答 / 推送 / 确认':'resp',
+              '推送':'push','通知':'push','通知（无应答）':'push','确认':'resp',
+              '双向':'req','双向 / 推送':'push','请求 / 双向':'req','应答 / 确认':'resp'};
+const RANGE = {'0':'0x01xx 认证与连接','1':'0x02xx 离线同步','2':'0x03xx 好友','3':'0x04xx 群组',
+               '4':'0x05xx 聊天','5':'0x06xx 文件','6':'0x07xx 通用'};
+const cur = {mod:'base', view:'overview', frame:null, q:''};
+
+function loc(t){
+  if(!t) return '';
+  const m = /^([\w.\/-]+):?(\d*)$/.exec(t.trim());
+  if(!m) return '<span class="loc">'+t+'</span>';
+  return '<a class="loc" href="../'+m[1]+(m[2]?'#L'+m[2]:'')+'" target="_blank" rel="noopener">'+t+'</a>';
+}
+function kcls(f){ return KIND[f.kind] || 'req'; }
+function fLabel(k, over){
+  const f = F[k];
+  if(!f) return over || k;
+  const nm = f.n.replace(/^CMD_/,'');
+  return '<b>'+f.hex+'</b>' + (over ? nm+' <i>· '+over+'</i>' : nm) +
+         (f.store && f.store.length ? ' <span class="chip db" style="font-size:10.5px;padding:0 6px">DB</span>' : '');
+}
+function itemsOf(f){
+  const out = [];
+  (f.tags||[]).forEach(t=>{ Object.keys(ITEMS).forEach(n=>{ if(t[1].indexOf(n)>=0 && out.indexOf(n)<0) out.push(n); }); });
+  return out;
+}
+function itemsHTML(name){
+  const it = ITEMS[name]; if(!it) return '';
+  return '<section><h5>嵌套条目 '+name+'（list 里的一个 elem）</h5><div class="small">'+it[0]+'</div>'+
+    '<table><tr><th>tag</th><th>类型</th><th>含义</th></tr>'+
+    it[1].map(t=>'<tr><td class="tag">'+t[0]+'</td><td class="mono">'+t[1]+'</td><td>'+t[2]+'</td></tr>').join('')+
+    '</table></section>';
+}
+function respOf(k){ return Object.keys(F).filter(x=>F[x].resp===k); }
+
+function detailHTML(k){
+  const f = F[k];
+  if(!f) return '<div class="small">这一行不对应协议帧（本地动作或纯落库）。</div>';
+  let h = '<h4>'+f.n+'</h4><div class="dh"><span class="hex">'+f.hex+'</span>'+
+          '<span class="chip '+kcls(f)+'">'+f.kind+'</span><span class="chip">'+f.dir+'</span>'+
+          (f.resp?'<span class="chip">配对应答 '+F[f.resp].hex+'</span>':'')+
+          (respOf(k).length?'<span class="chip">应答自 '+respOf(k).map(x=>F[x].hex).join(' ')+'</span>':'')+'</div>';
+  h += '<div class="kv"><b>处理函数</b><span class="mono">'+(f.h||'—')+'</span></div>';
+  h += '<div class="kv"><b>源码</b><span>'+loc(f.at)+'</span></div>';
+  if(f.tags) h += '<section><h5>TLV 字段（'+f.tags.length+' 个 tag）</h5><table><tr><th>tag</th><th>类型</th><th>说明</th></tr>'+
+      f.tags.map(t=>'<tr><td class="tag">'+t[0]+'</td><td class="mono">'+t[1]+'</td><td>'+t[2]+'</td></tr>').join('')+'</table></section>';
+  if(f.gates) h += '<section><h5>校验闸门（按代码顺序，第一道不过就不走第二道）</h5><ol class="tight">'+
+      f.gates.map(g=>'<li>'+g+'</li>').join('')+'</ol></section>';
+  if(f.err) h += '<section><h5>错误码出口</h5><table><tr><th>RC</th><th>触发条件</th><th>位置</th></tr>'+
+      f.err.map(e=>'<tr><td class="chip err">'+e[0]+'</td><td>'+e[1]+'</td><td>'+loc(e[2])+'</td></tr>').join('')+'</table></section>';
+  if(f.store) h += '<section><h5>落库点</h5>'+
+      f.store.map(s=>'<div style="margin-bottom:8px"><div class="mono" style="color:var(--db)">'+s[0]+'</div><pre style="margin:3px 0 0">'+s[1]+'</pre><div>'+loc(s[2])+'</div></div>').join('')+'</section>';
+  itemsOf(f).forEach(n=>{ h += itemsHTML(n); });
+  if(f.note) h += '<section><h5>设计说明</h5><div class="note" style="margin:0">'+f.note+'</div></section>';
+  return h;
+}
+
+/* ---------------- 时序图 ---------------- */
+function seqHTML(m){
+  const L = m.lanes.length, pct = n => (n+0.5)*100/L;
+  let h = '<div class="seq-layout"><div class="seq">';
+  h += '<div class="lane-head" style="grid-template-columns:repeat('+L+',minmax(0,1fr))">'+
+       m.lanes.map(l=>'<div>'+l[0]+'<span>'+l[1]+'</span></div>').join('')+'</div>';
+  h += '<div class="lanes"><div class="guides">';
+  for(let i=0;i<L;i++) h += '<i style="left:'+pct(i)+'%"></i>';
+  h += '</div>';
+  m.steps.forEach(s=>{
+    if(s.phase){ h += '<div class="phase">'+s.phase+'</div>'; return; }
+    if(s.lane !== undefined){
+      h += '<div class="row"'+(s.f?' data-f="'+s.f+'"':'')+' data-k="self"><div class="span self">'+
+           '<span class="t"><span class="chip local">'+m.lanes[s.lane][0]+'</span> <b>'+s.t+'</b>'+
+           (s.d?' <i>—— '+s.d+'</i>':'')+'</span><i class="bar"></i></div></div>';
+      h += s.f ? '<div class="inline-detail">'+detailHTML(s.f)+'</div>' : '';
+      return;
+    }
+    const a = pct(s.a), b = pct(s.b);
+    const left = Math.min(a,b), w = Math.abs(b-a);
+    const dir = s.b >= s.a ? 'r' : 'l';
+    const kind = s.kind || (s.f ? kcls(F[s.f]) : 'req');
+    h += '<div class="row"'+(s.f?' data-f="'+s.f+'"':'')+'><div class="span '+dir+' '+kind+'" style="margin-left:'+left+'%;width:'+w+'%">'+
+         '<span class="t">'+fLabel(s.f, s.t)+'</span><i class="bar"></i></div></div>';
+    h += s.f ? '<div class="inline-detail">'+detailHTML(s.f)+'</div>' : '';
+  });
+  h += '</div></div></div>';
+  return h;
+}
+function legendHTML(){
+  return '<div class="small" style="margin:0 0 10px">图例：'+
+    '<span class="chip req">请求 →</span> <span class="chip resp">应答 ←</span> '+
+    '<span class="chip push">推送 ⇢</span> <span class="chip db">落库 ····</span> '+
+    '<span class="chip local">本地动作 ▢</span>　点击任意一行，右侧（或就地展开）显示它的 TLV 清单、闸门、错误码与落库 SQL。</div>';
+}
+
+/* ---------------- 状态机 ---------------- */
+/* 状态卡片板：把 edges 按状态归堆，直接复用 rail/edges 数据，不新增任何字段 */
+function stateSides(pat, names){
+  const p = String(pat);
+  const rg = p.split(/\s*\.\.\.?\s*/);
+  if(rg.length === 2){
+    const a = names.indexOf(rg[0]), b = names.indexOf(rg[1]);
+    if(a >= 0 && b >= 0) return names.slice(Math.min(a,b), Math.max(a,b)+1);
+  }
+  const hit = p.split(/\s*(?:\/|，|,|、)\s*/).filter(t => names.indexOf(t) >= 0);
+  return hit.length ? hit : (names.indexOf(p) >= 0 ? [p] : []);
+}
+function boardHTML(mc){
+  if(!mc.rail || mc.rail.length < 2) return '';
+  const names = mc.rail.map(s=>s[0]);
+  const isAny = e => /任意|任一|任何/.test(e[0]) || /任意|任一|任何/.test(e[1]);
+  const on = (e,nm) => stateSides(e[0], names).indexOf(nm) >= 0;
+  const dn = (e,nm) => stateSides(e[1], names).indexOf(nm) >= 0;
+  const cross = mc.edges.filter(isAny);
+  let h = '<div class="small" style="margin:2px 0 0">同一批迁移按状态归堆：' +
+          '<b style="color:var(--push)">↻ 原地</b> · <b style="color:var(--req)">→ 出边</b> · ' +
+          '<b style="color:var(--resp)">← 入边</b>。卡片左边框的颜色就是这个状态的性质。</div><div class="board">';
+  mc.rail.forEach(s=>{
+    const nm = s[0];
+    const self = mc.edges.filter(e=>!isAny(e) && on(e,nm) && dn(e,nm));
+    const out  = mc.edges.filter(e=>!isAny(e) && on(e,nm) && !dn(e,nm));
+    const inn  = mc.edges.filter(e=>!isAny(e) && dn(e,nm) && !on(e,nm));
+    h += '<div class="bs '+(s[2]||'')+'"><h5>'+nm+(s[1]?'<span class="ix">'+s[1]+'</span>':'')+'</h5>';
+    if(!self.length && !out.length && !inn.length)
+      h += '<div class="none">没有以该状态为起点或终点的迁移 —— 纯起点或纯终态。</div>';
+    self.forEach(e=>{ h += '<div class="tr self"><b>↻ 原地</b> '+(e[2]||'')+'<i>'+(e[3]||'')+'</i></div>'; });
+    out.forEach(e=>{ h += '<div class="tr out"><b>→ '+e[1]+'</b> '+(e[2]||'')+'<i>'+(e[3]||'')+'</i></div>'; });
+    inn.forEach(e=>{ h += '<div class="tr in"><b>← '+e[0]+'</b> '+(e[2]||'')+'<i>'+(e[3]||'')+'</i></div>'; });
+    h += '</div>';
+  });
+  h += '</div>';
+  if(cross.length) h += '<div class="board"><div class="bs ghost" style="grid-column:1/-1"><h5>跨状态（任意 → 任意）</h5>'+
+    cross.map(e=>'<div class="tr self"><b>↻ 不改变身份</b> '+(e[2]||'')+'<i>'+(e[3]||'')+'</i></div>').join('')+'</div></div>';
+  return h;
+}
+function machinesHTML(m){
+  if(!m.machines || !m.machines.length) return '<div class="card">本模块没有独立状态机（见时序图）。</div>';
+  return m.machines.map(mc=>{
+    let h = '<div class="card machine"><h3 style="margin-top:0">'+mc.t+'</h3><div class="rail">';
+    h += mc.rail.map((s,i)=>(i?'<span class="ar">→</span>':'')+
+        '<div class="st '+(s[2]||'')+'">'+s[0]+'<u>'+s[1]+'</u></div>').join('');
+    h += '</div>' + boardHTML(mc) +
+        '<table><tr><th>从</th><th>到</th><th>触发条件 / 命令</th><th>服务端动作 · 落库 · 通知</th></tr>'+
+        mc.edges.map(e=>'<tr><td class="mono">'+e[0]+'</td><td class="mono">'+e[1]+'</td><td>'+e[2]+'</td><td>'+e[3]+'</td></tr>').join('')+'</table>';
+    if(mc.note) h += '<div class="note">'+mc.note+'</div>';
+    return h + '</div>';
+  }).join('');
+}
+
+/* ---------------- 模块协议表 ---------------- */
+function deepBlock(keys){
+  if(!document.body.classList.contains('deep') || !keys.length) return '';
+  return '<div class="inline-detail">' + keys.map(k=>'<div class="card"><h4 style="margin-top:0">'+F[k].hex+' '+F[k].n+'</h4>'+detailHTML(k)+'</div>').join('') + '</div>';
+}
+function framesOf(m){
+  const seen = [];
+  (m.steps||[]).forEach(s=>{ if(s.f && F[s.f] && seen.indexOf(s.f)<0) seen.push(s.f); });
+  seen.slice().forEach(k=>{ const r=F[k].resp; if(r && seen.indexOf(r)<0) seen.push(r); });
+  return seen.sort((x,y)=>F[x].hex.localeCompare(F[y].hex));
+}
+function protoTableHTML(keys){
+  if(!keys.length) return '';
+  let h = '<table><tr><th>命令字</th><th>名称</th><th>方向</th><th>类型</th><th>处理 / 触发</th><th>TLV</th><th>闸门</th><th>RC 出口</th><th>落库</th></tr>';
+  keys.forEach(k=>{
+    const f = F[k];
+    h += '<tr data-f="'+k+'" style="cursor:pointer"><td class="hex">'+f.hex+'</td><td class="mono">'+f.n+'</td>'+
+         '<td>'+f.dir+'</td><td><span class="chip '+kcls(f)+'">'+f.kind+'</span></td>'+
+         '<td class="mono">'+(f.h||'—')+' '+loc(f.at)+'</td>'+
+         '<td class="mono">'+((f.tags||[]).length)+'</td>'+
+         '<td class="mono">'+((f.gates||[]).length)+'</td>'+
+         '<td class="mono">'+((f.err||[]).length)+'</td>'+
+         '<td class="mono">'+((f.store||[]).length)+'</td></tr>';
+  });
+  return h + '</table>';
+}
+
+/* ---------------- 页面 ---------------- */
+const VIEWS = [['overview','概览'],['seq','时序图'],['machines','状态机'],['proto','协议表']];
+function moduleHTML(m){
+  let h = '<h2>'+m.title+'</h2><p class="lead">'+m.lead+'</p><div class="tabs">';
+  h += VIEWS.filter(v=>{
+        if(v[0]==='seq') return !!m.steps;
+        if(v[0]==='machines') return !!(m.machines||[]).length;
+        return true;
+      }).map(v=>'<button data-view="'+v[0]+'"'+(cur.view===v[0]?' class="on"':'')+'>'+v[1]+'</button>').join('');
+  h += '</div>';
+  if(cur.view === 'overview'){
+    h += (m.overview||[]).map(o=>'<div class="card"><h3 style="margin-top:0">'+o.h+'</h3>'+o.html+'</div>').join('');
+  } else if(cur.view === 'seq'){
+    h += legendHTML() + '<div style="margin-bottom:14px">'+seqHTML(m)+'</div>';
+  } else if(cur.view === 'machines'){
+    h += machinesHTML(m);
+  } else {
+    h += '<div class="card"><h3 style="margin-top:0">本模块涉及的全部命令（点击行 → 下方详情）</h3>'+
+         protoTableHTML(framesOf(m))+deepBlock(framesOf(m))+'</div>'+
+         '<div class="detail" id="detail" style="position:static;max-height:none"></div>';
+  }
+  return h;
+}
+function appHTML(id){
+  if(id === 'cmdtable'){
+    const keys = Object.keys(F).sort((a,b)=>F[a].hex.localeCompare(F[b].hex));
+    let h = '<h2>附录 A · 命令总表</h2><p class="lead">全部 '+keys.length+' 条命令，字段/闸门/错误码/落库点均来自源码实测。搜索范围包含命令名、十六进制、处理函数与 TLV 说明。</p>';
+    h += '<div class="search"><input id="q" placeholder="过滤：0x06 / FILE / on_file_data / 摘要 …" value="'+cur.q+'"></div>';
+    h += '<div class="card">'+filterTable(keys)+'</div>'+
+         '<div class="detail" id="detail" style="position:static;max-height:none"></div>';
+    h += '<h3>嵌套条目字典（多个命令复用的 list 元素结构）</h3>';
+    h += Object.keys(ITEMS).map(n=>'<div class="card"><h4 style="margin:0 0 2px">'+n+' <span class="small mono">'+ITEMS[n][0]+'</span></h4><table><tr><th>tag</th><th>类型</th><th>含义</th></tr>'+
+        ITEMS[n][1].map(t=>'<tr><td class="tag">'+t[0]+'</td><td class="mono">'+t[1]+'</td><td>'+t[2]+'</td></tr>').join('')+'</table></div>').join('');
+    return h;
+  }
+  if(id === 'rc'){
+    return '<h2>附录 B · 错误码</h2><p class="lead">23 个 RC_* 全部放在应答的 tag 0x01；CMD_ERROR(0x0701) 额外携带 0x02 出错命令与 0x03 描述串。</p>'+
+      '<div class="card"><table><tr><th>值</th><th>名称</th><th>含义 / 触发条件</th><th>产出点</th></tr>'+
+      RC.map(r=>'<tr><td class="hex">'+r[0]+'</td><td class="chip err">'+r[1]+'</td><td>'+r[2]+'</td><td>'+loc(r[3])+'</td></tr>').join('')+
+      '</table></div><div class="note"><b>注意三态约定。</b>store_* 用「负数=存储故障 / 0=关系不成立 / 1=成立」，服务端的 group_store_rc()（src/server.c:333）与 chat_deliver_rc()（src/server.c:1277）再把 STORE_NOT_FOUND / NO_PERMISSION / INVALID_MEMBER / IDEM_CONFLICT / NOT_FRIEND 翻译成不同 RC。所以同一条「失败」在界面上有五种不同提示，而不是一句“操作失败”。</div>';
+  }
+  if(id === 'db'){
+    let h = '<h2>附录 C · 数据库（ER 图）</h2><p class="lead">sql/schema_v2.sql，MySQL 8.0 / InnoDB / utf8mb4_0900_ai_ci，' +
+        '共 ' + ER_E.length + ' 张 v2_* 表，与旧 schema 并存、不改老表。图可横向滚动，鼠标移到连线上有完整外键说明。</p>';
+    h += '<div class="card"><div class="erscroll">' + erHTML() + '</div>' +
+         '<div class="note" style="margin-bottom:0"><b>读图三句话。</b>' +
+         '① v2_user 是全库枢纽——其余 ' + (ER_E.length - 1) + ' 张表里有 11 张直接引用它，' +
+         '所以凡是回到 v2_user 的线都各自走一条列间通道，避免叠在一起。' +
+         '② v2_group_member 是 v2_user 与 v2_group 之间的<b>桥表</b>：复合主键 (group_id,user_id)，' +
+         '加入即 INSERT、退出即物理 DELETE，没有状态位。' +
+         '③ v2_friend 一对好友占<b>两行</b>（user_id→我、peer_id→他），所以它有两条指向 v2_user 的线，alias 才「各存各的」。</div></div>';
+    h += '<h3>外键一览（与 ER 图逐条对应）</h3><div class="erscroll"><table>' +
+         '<tr><th>子表.列</th><th>父表</th><th>基数</th><th>ON DELETE</th><th>约束来源</th></tr>' +
+         ER_R.map(r => '<tr><td class="mono">' + r[0] + '.' + r[1] + '</td><td class="mono" style="color:var(--db)">' + r[2] +
+             '</td><td>' + r[3] + '</td><td>' + (r[5] === 'logic' ? '<b>无库级约束</b>（靠 CHECK + 代码）' : r[4]) +
+             '</td><td class="small mono">sql/schema_v2.sql</td></tr>').join('') + '</table></div>';
+    h += '<h3>逐表明细（同批表，这里展开类型、索引与闸门）</h3>';
+    h += DB.map(t=>'<div class="card"><h3 style="margin-top:0"><span class="mono" style="color:var(--db)">'+t[0]+'</span> · '+t[1]+'</h3>'+
+        '<div class="grid2"><div><h4 class="small">列</h4><table><tr><th>列</th><th>类型 / 键</th></tr>'+
+        t[2].map(c=>'<tr><td class="mono">'+c[0]+'</td><td>'+c[1]+'</td></tr>').join('')+'</table></div>'+
+        '<div><h4 class="small">约束与索引</h4><ul class="tight">'+t[3].map(k=>'<li class="mono" style="font-size:12.4px">'+k+'</li>').join('')+'</ul>'+
+        '<div class="note" style="margin-bottom:0">'+t[4]+'</div></div></div></div>').join('');
+    return h;
+  }
+  if(id === 'mem'){ return memHTML(); }
+  return '<h2>附录 E · 上限与已知局限</h2><p class="lead">左表是每一个常量及其出处；右表是这套协议<b>确实没有</b>的东西，每条都在源码里核实过。</p>'+
+    '<div class="grid2"><div class="card"><h3 style="margin-top:0">常量速查</h3><table><tr><th>名称</th><th>值</th><th>含义</th><th>位置</th></tr>'+
+    LIMITS.map(l=>'<tr><td class="mono">'+l[0]+'</td><td class="hex">'+l[1]+'</td><td>'+l[2]+'</td><td>'+loc(l[3])+'</td></tr>').join('')+'</table></div>'+
+    '<div class="card"><h3 style="margin-top:0">已知局限（答辩可直接引用）</h3><table><tr><th>方面</th><th>缺什么</th><th>依据</th></tr>'+
+    LIMITS_KNOWN.map(l=>'<tr><td><b>'+l[0]+'</b></td><td>'+l[1]+'</td><td>'+l[2]+'</td></tr>').join('')+'</table></div></div>';
+}
+function filterTable(keys){
+  const q = cur.q.trim().toLowerCase();
+  const hit = k => {
+    if(!q) return true;
+    const f = F[k];
+    return (f.n+' '+f.hex+' '+f.kind+' '+f.dir+' '+(f.h||'')+' '+(f.at||'')+' '+
+            (f.tags||[]).map(t=>t.join(' ')).join(' ')+' '+
+            (f.gates||[]).join(' ')+' '+(f.err||[]).map(e=>e.join(' ')).join(' ')+
+            (f.store||[]).map(e=>e.join(' ')).join(' ')+' '+(f.note||'')).toLowerCase().indexOf(q) >= 0;
+  };
+  const keep = keys.filter(hit);
+  let h = '', last = '';
+  keep.forEach(k=>{
+    const r = RANGE[F[k].hex[2]];
+    if(r !== last){ h += '<h4 style="margin:16px 0 4px;color:var(--muted)">'+r+'</h4>'; last = r; }
+  });
+  const g = {};
+  keep.forEach(k=>{ const r = F[k].hex[2]; (g[r] = g[r]||[]).push(k); });
+  Object.keys(g).forEach(r=>{
+    h += protoTableHTML(g[r], false);
+  });
+  return '<div class="small" style="margin-bottom:6px">匹配 '+keep.length+' / '+keys.length+' 条（点击行查看详情；开启顺序阅读则全部就地展开）</div>' +
+         (h || '<p class="small">无匹配</p>') + deepBlock(keep);
+}
+
+function render(){
+  const isMod = MODULES.some(m=>m.id === cur.mod);
+  mainEl.innerHTML = isMod ? moduleHTML(MODULES.filter(m=>m.id===cur.mod)[0]) : appHTML(cur.mod);
+  if(isMod && cur.view === 'seq'){
+    const wrap = mainEl.querySelector('.seq-layout');
+    const side = document.createElement('aside');
+    side.className = 'detail'; side.id = 'detail';
+    wrap.appendChild(side);
+  }
+  select(cur.frame, true);
+  navEl.querySelectorAll('a').forEach(a=>a.classList.toggle('on', a.dataset.id === cur.mod));
+  const qi = document.getElementById('q');
+  if(qi) qi.addEventListener('input', e=>{
+    cur.q = e.target.value;
+    mainEl.querySelectorAll('.card')[0].innerHTML =
+        filterTable(Object.keys(F).sort((a,b)=>F[a].hex.localeCompare(F[b].hex)));
+  });
+}
+
+/* ---------------- 选择与联动 ---------------- */
+function select(k, quiet){
+  cur.frame = k || null;
+  mainEl.querySelectorAll('.row').forEach(r=>r.classList.toggle('on', !!k && r.dataset.f === k));
+  const d = document.getElementById('detail');
+  if(d) d.innerHTML = k ? detailHTML(k)
+    : '<h4>点击任意一帧</h4><p class="small">这里会显示它的 TLV 字段清单、校验闸门顺序、错误码出口（含源码行号）与落库 SQL。行尾带 <span class="chip db" style="font-size:10.5px;padding:0 6px">DB</span> 标记的帧说明服务端在这一步写数据库。</p>';
+  if(k && !quiet && location.hash.indexOf('/'+k) < 0){
+    history.replaceState(null,'','#'+cur.mod+(cur.view==='seq'?'/'+k:'/'+cur.view));
+  }
+}
+
+/* ---------------- 导航与路由 ---------------- */
+function navHTML(){
+  let h = '<h4>功能模块</h4>';
+  h += MODULES.map(m=>'<a data-id="'+m.id+'" href="#'+m.id+'"><b>'+m.nav+'</b><small>'+m.sub+'</small></a>').join('');
+  h += '<h4>附录</h4>';
+  h += APPENDIX.map(a=>'<a data-id="'+a.id+'" href="#'+a.id+'"><b>'+a.nav+'</b><small>'+a.sub+'</small></a>').join('');
+  return h;
+}
+function route(){
+  const p = decodeURIComponent(location.hash.replace(/^#/,'')).split('/');
+  const id = p[0] || 'base';
+  const known = MODULES.some(m=>m.id===id) || APPENDIX.some(a=>a.id===id);
+  cur.mod = known ? id : 'base';
+  cur.view = 'overview'; cur.frame = null; cur.q = '';
+  if(MODULES.some(m=>m.id===cur.mod)){
+    const m = MODULES.filter(x=>x.id===cur.mod)[0];
+    const v = p[1];
+    if(v === 'seq' || v === 'machines' || v === 'proto') cur.view = v;
+    else if(F[v]) { cur.view = 'seq'; cur.frame = v; }
+    else if(!v) cur.view = m.steps ? 'seq' : 'overview';
+    if(v && F[v]) cur.frame = v;
+  } else if(cur.mod === 'cmdtable') cur.view = 'all';
+  render();
+  window.scrollTo(0,0);
+}
+navEl.innerHTML = navHTML();
+window.addEventListener('hashchange', route);
+mainEl.addEventListener('click', e=>{
+  const tb = e.target.closest('.tabs button');
+  if(tb){ cur.view = tb.dataset.view; cur.frame = null;
+          history.replaceState(null,'','#'+cur.mod+'/'+cur.view); render(); return; }
+  const row = e.target.closest('[data-f]');
+  if(row && row.dataset.f){ select(row.dataset.f); return; }
+});
+document.getElementById('deepBtn').addEventListener('click', e=>{
+  const on = document.body.classList.toggle('deep');
+  e.target.textContent = '顺序阅读：' + (on ? '开' : '关');
+  render();
+});
+document.getElementById('themeBtn').addEventListener('click', ()=>{
+  const el = document.documentElement;
+  const next = el.getAttribute('data-theme') === 'dark' ? '' : 'dark';
+  if(next) el.setAttribute('data-theme', next); else el.removeAttribute('data-theme');
+  try{ localStorage.setItem('ccp-theme', next); }catch(x){}
+});
+try{ const t = localStorage.getItem('ccp-theme'); if(t) document.documentElement.setAttribute('data-theme', t); }catch(x){}
+route();
+</script>
+</body>
+</html>

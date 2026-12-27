@@ -1,0 +1,28 @@
+# 编译产物与第三方运行库（22MB+，由 make 生成）
+/build/
+*.o
+*.so
+*.a
+*.dll
+*.exe
+
+# 运行时数据与本地数据库配置（避免泄露密码）
+/data/files/*
+!/data/files/.gitkeep
+db.env
+*.env
+*.log
+
+# IDE / AI 工具本地配置
+/.codeartsdoer/
+/.security/
+.vscode/
+.idea/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 系统杂项
+.DS_Store
+Thumbs.db
